@@ -1,20 +1,18 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-Explain how your project works
+pemu is a programmable protocol emulator: small state-machine cores with an instruction
+set built for driving and sampling pins with cycle-exact timing, so protocols such as UART,
+SPI and I2C are implemented in firmware rather than fixed logic. See `docs/isa.md` for the
+instruction set.
+
+Current build (flow bring-up stub): continuously transmits the byte on `ui_in[7:0]` as
+8N1 UART at 115200 baud on `uo_out[0]`, with a 60 MHz clock.
 
 ## How to test
 
-Explain how to use your project
+Clock at 60 MHz, release reset, set a byte on `ui_in`, and read `uo_out[0]` with a USB-UART
+adapter at 115200 8N1.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+A 3.3 V USB-UART adapter on `uo_out[0]`.

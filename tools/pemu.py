@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""pemu golden model: assembler + cycle-level ISS. Single source of truth for docs/isa.md.
+
+Usage:  python3 tools/pemu.py            # run self-check
+        python3 tools/pemu.py prog.pasm  # assemble, print hex words
+"""
+import re
+import sys
+
+NPINS, IMEM, M32 = 24, 32, 0xFFFFFFFF
+
+JMP_COND = ["", "!x", "x--", "!y", "y--", "x!=y", "pin", "tmo"]
+WAIT_SRC = ["pin", "gpio", "irq", "fab"]
+IN_SRC = ["pins", "x", "y", "null", "fab", "crc", "isr", "osr"]
+OUT_DST = ["pins", "x", "y", "null", "pindirs", "pc", "isr", "exec"]
+MOV_DST = ["pins", "x", "y", "t", "exec", "pc", "isr", "osr"]
+MOV_SRC = ["pins", "x", "y", "null", "crc", "status", "isr", "osr"]
+SET_DST = ["pins", "x", "y", "pindirs"]
+
+
+def mask(n):
+    return (1 << n) - 1 if n < 32 else M32
+
+
+def bitrev(v, n=32):
+    return int(f"{v:0{n}b}"[::-1], 2)
+
+
+# ---------------------------------------------------------------- assembler
+
+def assemble(src):
+    """Return (words, meta). meta: side_set, wrap_bottom, wrap_top."""
+    lines, labels, meta = [], {}, {"side_set": 0, "wrap_bottom": 0, "wrap_top": None}
+    for raw in src.splitlines():
+        line = re.split(r";|//", raw)[0].strip().lower()
+        if not line:
+            continue
+        if line.startswith(".side_set"):
+            meta["side_set"] = int(line.split()[1])
+        elif line == ".wrap_target":
+            meta["wrap_bottom"] = len(lines)
+        elif line == ".wrap":
+            meta["wrap_top"] = len(lines) - 1
+        elif line.endswith(":"):
+            labels[line[:-1]] = len(lines)
+        else:
+            lines.append(line)
+    if meta["wrap_top"] is None:
+        meta["wrap_top"] = len(lines) - 1
+    assert len(lines) <= IMEM, f"program has {len(lines)} > {IMEM} instructions"
+    return [_encode(l, labels, meta["side_set"]) for l in lines], meta
+
+
+def _num(tok, labels):
+    return labels[tok] if tok in labels else int(tok, 0)
+
+
+def _encode(line, labels, nside):
+    delay, side = 0, 0
+    if m := re.search(r"\[(\w+)\]", line):
+        delay = int(m.group(1), 0)
+        line = line[: m.start()] + line[m.end():]
+    if m := re.search(r"\bside\s+(\w+)", line):
+        side = int(m.group(1), 0)
+        line = line[: m.start()] + line[m.end():]
+    assert delay < (1 << (5 - nside)), f"delay too big: {line}"
+    assert side < (1 << nside) or nside == 0, f"side too big: {line}"
+    op, _, rest = line.strip().partition(" ")
+    a = [t.strip() for t in rest.replace(",", " ").split()]
+
+    if op == "jmp":
+        cond = a[0] if len(a) == 2 else ""
+        code, arg = 0, JMP_COND.index(cond) << 5 | _num(a[-1], labels)
+    elif op == "wait":  # wait pol src idx
+        code, arg = 1, int(a[0]) << 7 | WAIT_SRC.index(a[1]) << 5 | int(a[2], 0)
+    elif op == "in":
+        code, arg = 2, IN_SRC.index(a[0]) << 5 | (int(a[1], 0) & 31)
+    elif op == "out":
+        code, arg = 3, OUT_DST.index(a[0]) << 5 | (int(a[1], 0) & 31)
+    elif op in ("push", "pull"):
+        cond = ("iffull" if op == "push" else "ifempty") in a
+        code, arg = 4, (op == "pull") << 7 | cond << 6 | ("noblock" not in a) << 5
+    elif op == "mov":
+        s, mop = a[1], 0
+        if s[0] in "~!":
+            s, mop = s[1:], 1
+        elif s.startswith("::"):
+            s, mop = s[2:], 2
+        code, arg = 5, MOV_DST.index(a[0]) << 5 | mop << 3 | MOV_SRC.index(s)
+    elif op == "irq":  # irq [set|wait|clear] n
+        kind = a[0] if len(a) == 2 else "set"
+        code, arg = 6, (kind == "clear") << 6 | (kind == "wait") << 5 | int(a[-1], 0)
+    elif op == "set":
+        code, arg = 7, SET_DST.index(a[0]) << 5 | int(a[1], 0)
+    elif op == "nop":
+        code, arg = 5, MOV_DST.index("y") << 5 | MOV_SRC.index("y")
+    else:
+        raise ValueError(f"unknown op: {line}")
+    dside = (side << (5 - nside) | delay) if nside else delay
+    return code << 13 | dside << 8 | arg
+
+
+# ---------------------------------------------------------------- ISS
+
+class SM:
+    def __init__(self, chip, words, meta, **cfg):
+        self.chip, self.imem = chip, list(words) + [0] * (IMEM - len(words))
+        c = dict(clkdiv=1, out_base=0, out_count=1, set_base=0, set_count=1,
+                 side_base=0, in_base=0, jmp_pin=0, in_shift_right=True,
+                 out_shift_right=True, autopush=False, autopull=False,
+                 push_thresh=32, pull_thresh=32, crc_width=0, crc_poly=0,
+                 crc_init=0, crc_reflect=False, crc_tap="off",
+                 stuff_mode="off", stuff_n=0)
+        c.update(meta, **cfg)
+        self.c = c
+        self.pc = self.x = self.y = self.isr = self.isr_cnt = self.t = 0
+        self.osr, self.osr_cnt = 0, 32  # empty: autopull refills on first out
+        self.delay, self.div = 0, 0
+        self.txf, self.rxf = [], []
+        self.waiting = self.t_active = self.tmo = False
+        self.crc = c["crc_init"]
+        self.run_bit, self.run_len = -1, 0
+
+    # --- helpers
+    def _pins_write(self, base, n, val, oe=False):
+        for i in range(n):
+            p, b = (base + i) % NPINS, val >> i & 1
+            if oe:
+                self.chip.oe = self.chip.oe & ~(1 << p) | b << p
+            else:
+                self.chip.out = self.chip.out & ~(1 << p) | b << p
+
+    def _pins_read(self, base, n):
+        v = self.chip.read()
+        v = (v >> base | v << (NPINS - base)) & mask(NPINS)
+        return v & mask(n)
+
+    def _crc_bit(self, b):
+        w, p = self.c["crc_width"], self.c["crc_poly"]
+        if self.c["crc_reflect"]:
+            fb = (self.crc ^ b) & 1
+            self.crc >>= 1
+            if fb:
+                self.crc ^= bitrev(p, w)
+        else:
+            fb = (self.crc >> (w - 1) ^ b) & 1
+            self.crc = self.crc << 1 & mask(w)
+            if fb:
+                self.crc ^= p
+
+    def _stuff_due(self):
+        m = self.c["stuff_mode"]
+        return m != "off" and self.run_len >= self.c["stuff_n"] and (m == "any" or self.run_bit == 1)
+
+    def _run_track(self, b):
+        self.run_len = self.run_len + 1 if b == self.run_bit else 1
+        self.run_bit = b
+
+    def _advance(self):
+        self.pc = self.c["wrap_bottom"] if self.pc == self.c["wrap_top"] else (self.pc + 1) % IMEM
+
+    def _shift_in(self, data, n):
+        data &= mask(n)
+        if self.c["in_shift_right"]:
+            self.isr = data if n == 32 else (self.isr >> n | data << (32 - n)) & M32
+        else:
+            self.isr = data if n == 32 else (self.isr << n | data) & M32
+        self.isr_cnt = min(32, self.isr_cnt + n)
+
+    def _shift_out(self, n):
+        if self.c["out_shift_right"]:
+            data = self.osr & mask(n)
+            self.osr = 0 if n == 32 else self.osr >> n
+        else:
+            data = self.osr >> (32 - n) & mask(n)
+            self.osr = 0 if n == 32 else self.osr << n & M32
+        self.osr_cnt = min(32, self.osr_cnt + n)
+        return data
+
+    def _read_src(self, s):
+        return {"pins": lambda: self._pins_read(self.c["in_base"], 32), "x": lambda: self.x,
+                "y": lambda: self.y, "null": lambda: 0, "crc": lambda: self.crc,
+                "status": lambda: len(self.rxf) << 4 | len(self.txf),
+                "isr": lambda: self.isr, "osr": lambda: self.osr}[s]()
+
+    # --- one system clock
+    def tick(self):
+        self.div += 1
+        if self.div < self.c["clkdiv"]:
+            return
+        self.div = 0
+        if self.delay:
+            self.delay -= 1
+            return
+        w = self.imem[self.pc]
+        op, ds, arg = w >> 13, w >> 8 & 31, w & 0xFF
+        ns = self.c["side_set"]
+        delay = ds & mask(5 - ns) if ns else ds
+        if ns:
+            self._pins_write(self.c["side_base"], ns, ds >> (5 - ns))
+        done = getattr(self, f"_op{op}")(arg)  # False = stall, None = advance, int = jump target
+        if done is False:
+            return
+        if done is True:  # re-execute same instruction (stuff bit) after delay
+            self.delay = delay
+            return
+        if done is None:
+            self._advance()
+        else:
+            self.pc = done
+        self.delay = delay
+
+    def _op0(self, a):  # jmp
+        cond, addr = JMP_COND[a >> 5], a & 31
+        take = {"": True, "!x": self.x == 0, "!y": self.y == 0, "x!=y": self.x != self.y,
+                "x--": self.x != 0, "y--": self.y != 0, "tmo": self.tmo,
+                "pin": self._pins_read(self.c["jmp_pin"], 1) == 1}[cond]
+        if cond == "x--":
+            self.x = (self.x - 1) & M32
+        if cond == "y--":
+            self.y = (self.y - 1) & M32
+        if cond == "tmo":
+            self.tmo = False
+        return addr if take else None
+
+    def _op1(self, a):  # wait
+        pol, src, idx = a >> 7, WAIT_SRC[a >> 5 & 3], a & 31
+        if not self.waiting:
+            self.waiting, self.t_active = True, self.t != 0
+        if src == "pin":
+            met = self._pins_read(self.c["in_base"] + idx, 1) == pol
+        elif src == "gpio":
+            met = self.chip.read() >> idx & 1 == pol
+        elif src == "irq":
+            met = self.chip.irq >> (idx & 7) & 1 == pol
+            if met and pol:
+                self.chip.irq &= ~(1 << (idx & 7))
+        else:
+            raise NotImplementedError("fabric")  # ponytail: fabric model lands in W3
+        if not met and self.t_active:
+            self.t -= 1
+            if self.t == 0:
+                met, self.tmo = True, True
+        if met:
+            self.waiting = False
+            return None
+        return False
+
+    def _op2(self, a):  # in
+        src, n = IN_SRC[a >> 5], (a & 31) or 32
+        autopush = self.c["autopush"] and self.isr_cnt + n >= self.c["push_thresh"]
+        if autopush and len(self.rxf) >= 4:
+            return False  # PIO semantics: stall rather than lose data
+        if src == "fab":
+            raise NotImplementedError("fabric")
+        data = self._read_src(src)
+        if src == "pins" and n == 1:
+            if self._stuff_due():  # destuff: drop this bit
+                self._run_track(data & 1)
+                return None
+            self._run_track(data & 1)
+            if self.c["crc_tap"] == "in":
+                self._crc_bit(data & 1)
+        self._shift_in(data, n)
+        if autopush:
+            self.rxf.append(self.isr)
+            self.isr = self.isr_cnt = 0
+        return None
+
+    def _op3(self, a):  # out
+        dst, n = OUT_DST[a >> 5], (a & 31) or 32
+        if dst == "pins" and n == 1 and self._stuff_due():
+            b = 1 - self.run_bit
+            self._pins_write(self.c["out_base"], 1, b)
+            self._run_track(b)
+            return True
+        if self.c["autopull"] and self.osr_cnt >= self.c["pull_thresh"]:
+            if not self.txf:
+                return False
+            self.osr, self.osr_cnt = self.txf.pop(0), 0
+        data = self._shift_out(n)
+        if dst == "pins":
+            self._pins_write(self.c["out_base"], min(n, self.c["out_count"]), data)
+            if n == 1:
+                self._run_track(data)
+                if self.c["crc_tap"] == "out":
+                    self._crc_bit(data)
+        elif dst == "pindirs":
+            self._pins_write(self.c["out_base"], min(n, self.c["out_count"]), data, oe=True)
+        elif dst in ("x", "y"):
+            setattr(self, dst, data)
+        elif dst == "isr":
+            self.isr, self.isr_cnt = data, n
+        elif dst == "pc":
+            return data & 31
+        elif dst == "exec":
+            raise NotImplementedError("out exec")
+        return None
+
+    def _op4(self, a):  # push / pull
+        pull, cond, block = a >> 7 & 1, a >> 6 & 1, a >> 5 & 1
+        if pull:
+            if cond and self.osr_cnt < self.c["pull_thresh"]:
+                return None
+            if self.txf:
+                self.osr = self.txf.pop(0)
+            elif block:
+                return False
+            else:
+                self.osr = self.x
+            self.osr_cnt = 0
+        else:
+            if cond and self.isr_cnt < self.c["push_thresh"]:
+                return None
+            if len(self.rxf) >= 4:
+                if block:
+                    return False
+            else:
+                self.rxf.append(self.isr)
+            self.isr = self.isr_cnt = 0
+        return None
+
+    def _op5(self, a):  # mov
+        dst, mop, src = MOV_DST[a >> 5], a >> 3 & 3, MOV_SRC[a & 7]
+        v = self._read_src(src)
+        v = (~v & M32) if mop == 1 else bitrev(v) if mop == 2 else v
+        if dst == "pins":
+            self._pins_write(self.c["out_base"], self.c["out_count"], v)
+        elif dst in ("x", "y"):
+            setattr(self, dst, v)
+        elif dst == "t":
+            self.t = v & 0xFFFF
+        elif dst == "pc":
+            return v & 31
+        elif dst == "isr":
+            self.isr, self.isr_cnt = v, 0
+        elif dst == "osr":
+            self.osr, self.osr_cnt = v, 0
+        else:
+            raise NotImplementedError("mov exec")
+        return None
+
+    def _op6(self, a):  # irq
+        clear, wait, idx = a >> 6 & 1, a >> 5 & 1, a & 7
+        if clear:
+            self.chip.irq &= ~(1 << idx)
+            return None
+        if not self.waiting:
+            self.chip.irq |= 1 << idx
+            self.waiting = bool(wait)
+        if self.waiting:
+            if self.chip.irq >> idx & 1:
+                return False
+            self.waiting = False
+        return None
+
+    def _op7(self, a):  # set
+        dst, v = SET_DST[a >> 5], a & 31
+        if dst == "pins":
+            self._pins_write(self.c["set_base"], self.c["set_count"], v)
+        elif dst == "pindirs":
+            self._pins_write(self.c["set_base"], self.c["set_count"], v, oe=True)
+        else:
+            setattr(self, dst, v)
+        return None
+
+
+class Chip:
+    def __init__(self):
+        self.out = self.oe = self.irq = self.ext = 0
+        self.sms = []
+
+    def read(self):
+        """Pad values as SMs see them: driven pins read back, others from outside."""
+        return (self.out & self.oe | self.ext & ~self.oe) & mask(NPINS)
+
+    def load(self, src, **cfg):
+        words, meta = assemble(src)
+        sm = SM(self, words, meta, **cfg)
+        self.sms.append(sm)
+        return sm
+
+    def step(self, n=1):
+        for _ in range(n):
+            for sm in self.sms:
+                sm.tick()
+
+
+# ---------------------------------------------------------------- self-check
+
+UART_TX = """  ; 8N1, 8 SM cycles per bit; set_base = out_base = TX pin
+    pull
+    set x, 7
+    set pins, 0 [7]     ; start bit
+bitloop:
+    out pins, 1
+    jmp x-- bitloop [6]
+    set pins, 1 [7]     ; stop bit
+"""
+
+SERIAL_OUT = """  ; one instruction per bit, autopull: what stuffing/CRC protocols use
+.wrap_target
+    out pins, 1 [7]
+.wrap
+"""
+
+
+def _trace(chip, sm, pin, cycles):
+    t = []
+    for _ in range(cycles):
+        chip.step()
+        t.append(chip.read() >> pin & 1)
+    return t
+
+
+def demo():
+    # UART TX: 8 cycles/bit on pin 0
+    chip = Chip()
+    sm = chip.load(UART_TX)
+    chip.oe = chip.out = 1
+    sm.txf += [0xA5, 0x3C]
+    tr = _trace(chip, sm, 0, 8 * 25)
+    got, i = [], 0
+    while len(got) < 2:
+        i = tr.index(0, i)  # start bit
+        bits = [tr[i + 4 + 8 * k] for k in range(1, 10)]
+        assert bits[8] == 1, "stop bit"
+        got.append(sum(b << k for k, b in enumerate(bits[:8])))
+        i += 8 * 10
+    assert got == [0xA5, 0x3C], got
+
+    # CRC-16/USB over "123456789" via the out-pin tap: check value 0xB4C8
+    chip = Chip()
+    sm = chip.load(SERIAL_OUT, autopull=True, pull_thresh=8, crc_width=16,
+                   crc_poly=0x8005, crc_init=0xFFFF, crc_reflect=True, crc_tap="out")
+    sm.txf += list(b"123456789")
+    chip.step(9 * 8 * 8 + 16)
+    assert sm.crc ^ 0xFFFF == 0xB4C8, hex(sm.crc ^ 0xFFFF)
+
+    # USB-style bit stuffing: after six 1s a 0 is inserted, and destuffed on RX
+    chip = Chip()
+    tx = chip.load(SERIAL_OUT, autopull=True, pull_thresh=8, stuff_mode="ones", stuff_n=6)
+    tx.txf += [0xFF, 0xFF]
+    chip.oe = 1
+    tr = _trace(chip, tx, 0, 8 * 18)[::8]
+    assert tr[:7] == [1] * 6 + [0], tr
+    assert tr[7:14] == [1] * 6 + [0], tr
+    rx = SM(chip, assemble("in pins, 1 [7]")[0], {"side_set": 0, "wrap_bottom": 0, "wrap_top": 0},
+            stuff_mode="ones", stuff_n=6, autopush=True, push_thresh=16, in_shift_right=True)
+    for b in tr[:18]:
+        chip.ext, chip.oe = b, 0
+        for _ in range(8):
+            rx.tick()
+    assert rx.rxf[0] >> 16 == 0xFFFF, hex(rx.rxf[0])
+    print("pemu self-check: OK")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        words, _ = assemble(open(sys.argv[1]).read())
+        print("\n".join(f"{w:04x}" for w in words))
+    else:
+        demo()
