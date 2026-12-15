@@ -11,7 +11,7 @@ module pemu_sm (
     input  wire        en,
     // instruction memory write port (host)
     input  wire        imem_we,
-    input  wire [4:0]  imem_addr,
+    input  wire [5:0]  imem_addr,                 // write only while the SM is disabled/in reset
     input  wire [15:0] imem_wdata,
     // config (host registers live outside)
     input  wire [15:0] clkdiv,
@@ -24,7 +24,7 @@ module pemu_sm (
     input  wire [4:0]  in_base, jmp_pin,
     input  wire        in_shift_right, out_shift_right, autopush, autopull,
     input  wire [5:0]  push_thresh, pull_thresh,  // 1..32
-    input  wire [4:0]  wrap_bottom, wrap_top,
+    input  wire [5:0]  wrap_bottom, wrap_top,
     input  wire [5:0]  crc_width,                 // 1..32
     input  wire [31:0] crc_poly, crc_init,
     input  wire        crc_reflect,
@@ -80,8 +80,8 @@ module pemu_sm (
   endfunction
 
   // ------------------------------------------------------------ state
-  reg [15:0] imem [0:31];
-  reg [4:0]  pc, delay;
+  reg [5:0]  pc;
+  reg [4:0]  delay;
   reg [31:0] x, y, isr, osr, crc;
   reg [5:0]  isr_cnt, osr_cnt;
   reg [15:0] t, div;
@@ -98,7 +98,15 @@ module pemu_sm (
   wire [31:0] tx_head = txq[tx_rd];
 
   // ------------------------------------------------------------ decode
-  wire [15:0] ins  = imem[pc];
+  // Instruction memory: IHP 64x16 SRAM macro, synchronous read. It is addressed with
+  // the *next* PC so the word for `pc` is on A_DOUT during the cycle it executes.
+  wire [15:0] ins;
+  reg  [5:0]  n_pc;
+  RM_IHPSG13_1P_64x16_c2 imem (
+      .A_CLK(clk), .A_MEN(1'b1), .A_WEN(imem_we), .A_REN(~imem_we),
+      .A_ADDR(imem_we ? imem_addr : rst_n ? n_pc : 6'd0),
+      .A_DIN(imem_wdata), .A_DLY(1'b1), .A_DOUT(ins)
+  );
   wire [2:0]  op   = ins[15:13];
   wire [4:0]  ds   = ins[12:8];
   wire [7:0]  arg  = ins[7:0];
@@ -107,14 +115,13 @@ module pemu_sm (
   wire [5:0]  n    = arg[4:0] == 0 ? 6'd32 : {1'b0, arg[4:0]};
   wire        tick  = ({1'b0, div} + 17'd1) >= {1'b0, clkdiv};
   wire        issue = en && tick && delay == 0;
-  wire [4:0]  next_pc = pc == wrap_top ? wrap_bottom : pc + 5'd1;
+  wire [5:0]  next_pc = pc == wrap_top ? wrap_bottom : pc + 6'd1;
 
   wire [31:0] pins32 = {8'd0, rotr24(pin_in, in_base)};
 
   wire stuff_due = stuff_mode != 0 && run_len >= stuff_n && (stuff_mode == 2 || run_bit);
 
   wire [31:0] crc_mask = crc_width == 0 ? 32'd0 : 32'hffffffff >> (6'd32 - crc_width);
-  wire [31:0] poly_rev = crc_width == 0 ? 32'd0 : bitrev32(crc_poly) >> (6'd32 - crc_width);
 
   // bit-stuff run tracker: {run_bit, run_len} after seeing bit v
   function [4:0] run_next(input v, input rb, input [3:0] rl);
@@ -145,20 +152,26 @@ module pemu_sm (
     endcase
   end
 
-  // IN shift
-  wire [31:0] in_m = in_src & mask32(n);
-  wire [63:0] shr_in = {in_m, isr} >> n;
-  wire [63:0] shl_in = {isr, in_m << (6'd32 - n)} << n;
-  wire [31:0] isr_shifted = in_shift_right ? shr_in[31:0] : shl_in[63:32];
-  wire [5:0]  isr_cnt_n = sat32({1'b0, isr_cnt} + {1'b0, n});
-  wire        ap = autopush && ({1'b0, isr_cnt} + {1'b0, n}) >= {1'b0, push_thresh};
-
-  // OUT shift (from OSR or a freshly autopulled word)
+  // One 64-bit funnel shifter serves IN and OUT (never both in a cycle). Every case is
+  // a right shift of {hi, lo}; left shifts use amount 32 - n:
+  //   IN  right: {in_m, isr} >> n        -> lo word = new ISR
+  //   IN  left : {isr, 0} >> (32 - n)    -> lo word = isr << n, then | in_m
+  //   OUT right: {osr, 0} >> n           -> hi word = new OSR, data = osr & mask
+  //   OUT left : {osr, 0} >> (32 - n)    -> hi word = data,   lo word = new OSR
   wire        need_pull = autopull && osr_cnt >= pull_thresh;
   wire [31:0] osr_s = need_pull ? tx_head : osr;
   wire [5:0]  cnt_s = need_pull ? 6'd0 : osr_cnt;
-  wire [31:0] out_data = out_shift_right ? osr_s & mask32(n) : (osr_s >> (6'd32 - n)) & mask32(n);
-  wire [31:0] osr_shifted = out_shift_right ? osr_s >> n : osr_s << n;
+  wire [31:0] nmask = mask32(n);
+  wire [31:0] in_m = in_src & nmask;
+  wire        is_in = op == 3'd2;
+  wire        sh_right = is_in ? in_shift_right : out_shift_right;
+  wire [63:0] sh_in = is_in ? (in_shift_right ? {in_m, isr} : {isr, 32'd0}) : {osr_s, 32'd0};
+  wire [63:0] sh = sh_in >> (sh_right ? n : 6'd32 - n);
+  wire [31:0] isr_shifted = in_shift_right ? sh[31:0] : sh[31:0] | in_m;
+  wire [5:0]  isr_cnt_n = sat32({1'b0, isr_cnt} + {1'b0, n});
+  wire        ap = autopush && ({1'b0, isr_cnt} + {1'b0, n}) >= {1'b0, push_thresh};
+  wire [31:0] out_data = out_shift_right ? osr_s & nmask : sh[63:32];
+  wire [31:0] osr_shifted = out_shift_right ? sh[63:32] : sh[31:0];
   wire [5:0]  osr_cnt_n = sat32({1'b0, cnt_s} + {1'b0, n});
 
   // CRC snoop: one bit per `in pins, 1` (tap=in) or `out pins, 1` (tap=out)
@@ -166,7 +179,7 @@ module pemu_sm (
   wire [4:0]  crc_hi   = crc_width[4:0] - 5'd1;  // width 32 -> bit 31
   wire        crc_top  = crc[crc_hi];
   wire [31:0] crc_next = crc_reflect
-      ? (crc >> 1) ^ ((crc[0] ^ crc_b) ? poly_rev : 32'd0)
+      ? (crc >> 1) ^ ((crc[0] ^ crc_b) ? crc_poly : 32'd0)  // reflected: poly pre-reversed by host
       : ((crc << 1) & crc_mask) ^ ((crc_top ^ crc_b) ? crc_poly : 32'd0);
 
 
@@ -174,8 +187,8 @@ module pemu_sm (
   localparam ADV = 2'd0, STALL = 2'd1, REEXEC = 2'd2, JUMP = 2'd3;
 
   reg [1:0]  res;
-  reg [4:0]  target;
-  reg [4:0]  n_pc, n_delay;
+  reg [5:0]  target;
+  reg [4:0]  n_delay;
   reg [31:0] n_x, n_y, n_isr, n_osr, n_crc;
   reg [5:0]  n_isr_cnt, n_osr_cnt;
   reg [15:0] n_t;
@@ -183,7 +196,10 @@ module pemu_sm (
   reg [3:0]  n_run_len;
   reg        tx_pop, rx_push;
   reg [31:0] rx_push_data;
-  reg [23:0] op_mask, op_data, op_oe_mask, op_oe_data;
+  // pin write request from the instruction: count bits of val at base, to OUT or OE
+  reg        pw_en, pw_oe;
+  reg [4:0]  pw_base, pw_cnt;
+  reg [23:0] pw_val;
   reg        met, t_act, jtake, b;
   reg [4:0]  wcnt;
   reg [31:0] mov_v;
@@ -194,7 +210,7 @@ module pemu_sm (
     n_isr_cnt = isr_cnt; n_osr_cnt = osr_cnt; n_t = t; n_waiting = waiting;
     n_t_active = t_active; n_tmo = tmo; n_run_bit = run_bit; n_run_len = run_len;
     tx_pop = 0; rx_push = 0; rx_push_data = isr; irq_set = 0; irq_clr = 0;
-    op_mask = 0; op_data = 0; op_oe_mask = 0; op_oe_data = 0;
+    pw_en = 0; pw_oe = 0; pw_base = out_base; pw_cnt = 0; pw_val = 0;
     res = ADV; target = 0; met = 0; t_act = 0; jtake = 0; b = 0; wcnt = 0; mov_v = 0;
 
     if (en && tick && delay != 0) n_delay = delay - 5'd1;
@@ -212,7 +228,7 @@ module pemu_sm (
             3'd6: jtake = pin_in[jmp_pin];
             3'd7: begin jtake = tmo; n_tmo = 0; end
           endcase
-          if (jtake) begin res = JUMP; target = arg[4:0]; end
+          if (jtake) begin res = JUMP; target = {pc[5], arg[4:0]}; end  // within the 32-word page
         end
 
         3'd1: begin  // wait
@@ -252,8 +268,7 @@ module pemu_sm (
         3'd3: begin  // out
           if (arg[7:5] == 0 && n == 1 && stuff_due) begin
             b = ~run_bit;
-            op_mask = rotl24(24'd1, out_base);
-            op_data = rotl24({23'd0, b}, out_base);
+            pw_en = 1; pw_cnt = 1; pw_val = {23'd0, b};
             {n_run_bit, n_run_len} = run_next(b, run_bit, run_len);
             res = REEXEC;
           end else if (need_pull && tx_lvl == 0) res = STALL;
@@ -263,8 +278,7 @@ module pemu_sm (
             wcnt = n < {1'b0, out_count} ? n[4:0] : out_count;
             case (arg[7:5])
               3'd0: begin
-                op_mask = rotl24(mask24({1'b0, wcnt}), out_base);
-                op_data = rotl24(out_data[23:0], out_base) & op_mask;
+                pw_en = 1; pw_cnt = wcnt; pw_val = out_data[23:0];
                 if (n == 1) begin
                   {n_run_bit, n_run_len} = run_next(out_data[0], run_bit, run_len);
                   if (crc_tap == 1) n_crc = crc_next;
@@ -273,10 +287,9 @@ module pemu_sm (
               3'd1: n_x = out_data;
               3'd2: n_y = out_data;
               3'd4: begin
-                op_oe_mask = rotl24(mask24({1'b0, wcnt}), out_base);
-                op_oe_data = rotl24(out_data[23:0], out_base) & op_oe_mask;
+                pw_en = 1; pw_oe = 1; pw_cnt = wcnt; pw_val = out_data[23:0];
               end
-              3'd5: begin res = JUMP; target = out_data[4:0]; end
+              3'd5: begin res = JUMP; target = out_data[5:0]; end
               3'd6: begin n_isr = out_data; n_isr_cnt = n; end
               default: ;  // null, exec (W3)
             endcase
@@ -306,13 +319,12 @@ module pemu_sm (
           endcase
           case (arg[7:5])
             3'd0: begin
-              op_mask = rotl24(mask24({1'b0, out_count}), out_base);
-              op_data = rotl24(mov_v[23:0], out_base) & op_mask;
+              pw_en = 1; pw_cnt = out_count; pw_val = mov_v[23:0];
             end
             3'd1: n_x = mov_v;
             3'd2: n_y = mov_v;
             3'd3: n_t = mov_v[15:0];
-            3'd5: begin res = JUMP; target = mov_v[4:0]; end
+            3'd5: begin res = JUMP; target = mov_v[5:0]; end
             3'd6: begin n_isr = mov_v; n_isr_cnt = 0; end
             3'd7: begin n_osr = mov_v; n_osr_cnt = 0; end
             default: ;  // exec (W3)
@@ -331,14 +343,12 @@ module pemu_sm (
         3'd7: begin  // set
           case (arg[7:5])
             3'd0: begin
-              op_mask = rotl24(mask24({3'd0, set_count}), set_base);
-              op_data = rotl24({19'd0, arg[4:0]}, set_base) & op_mask;
+              pw_en = 1; pw_base = set_base; pw_cnt = {2'd0, set_count}; pw_val = {19'd0, arg[4:0]};
             end
             3'd1: n_x = {27'd0, arg[4:0]};
             3'd2: n_y = {27'd0, arg[4:0]};
             3'd3: begin
-              op_oe_mask = rotl24(mask24({3'd0, set_count}), set_base);
-              op_oe_data = rotl24({19'd0, arg[4:0]}, set_base) & op_oe_mask;
+              pw_en = 1; pw_oe = 1; pw_base = set_base; pw_cnt = {2'd0, set_count}; pw_val = {19'd0, arg[4:0]};
             end
             default: ;
           endcase
@@ -357,6 +367,11 @@ module pemu_sm (
   // side-set first, instruction pin writes override
   wire [23:0] side_mask = issue && side_set != 0 ? rotl24(mask24({4'd0, side_set}), side_base) : 24'd0;
   wire [23:0] side_data = rotl24({19'd0, sval}, side_base) & side_mask;
+  // one shared rotator for every instruction pin write
+  wire [23:0] pw_mask = pw_en ? rotl24(mask24({1'b0, pw_cnt}), pw_base) : 24'd0;
+  wire [23:0] pw_data = rotl24(pw_val, pw_base) & pw_mask;
+  wire [23:0] op_mask = pw_oe ? 24'd0 : pw_mask, op_data = pw_oe ? 24'd0 : pw_data;
+  wire [23:0] op_oe_mask = pw_oe ? pw_mask : 24'd0, op_oe_data = pw_oe ? pw_data : 24'd0;
   always @(*) begin
     out_wmask = op_mask;
     out_wdata = op_data;
@@ -376,7 +391,6 @@ module pemu_sm (
   wire rx_out_ok = rx_pop && rx_lvl != 0;
 
   always @(posedge clk) begin
-    if (imem_we) imem[imem_addr] <= imem_wdata;
     if (!rst_n) begin
       pc <= 0; delay <= 0; x <= 0; y <= 0; isr <= 0; osr <= 0; crc <= crc_init;
       isr_cnt <= 0; osr_cnt <= 6'd32; t <= 0; div <= 0;

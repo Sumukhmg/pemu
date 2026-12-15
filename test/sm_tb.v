@@ -11,7 +11,7 @@ module sm_tb ();
 
   reg clk = 0, rst_n = 0, en = 1;
   reg imem_we = 0;
-  reg [4:0] imem_addr = 0;
+  reg [5:0] imem_addr = 0;
   reg [15:0] imem_wdata = 0;
   reg [15:0] clkdiv = 1;
   reg [4:0] out_base = 0, out_count = 1, set_base = 0, side_base = 0, in_base = 0, jmp_pin = 0;
@@ -21,7 +21,7 @@ module sm_tb ();
   reg [23:0] out_init = 0, oe_init = 0;  // host pad registers, loaded at reset
   reg in_shift_right = 1, out_shift_right = 1, autopush = 0, autopull = 0;
   reg [5:0] push_thresh = 32, pull_thresh = 32;
-  reg [4:0] wrap_bottom = 0, wrap_top = 31;
+  reg [5:0] wrap_bottom = 0, wrap_top = 63;
   reg [5:0] crc_width = 1;
   reg [31:0] crc_poly = 0, crc_init = 0;
   reg crc_reflect = 0;

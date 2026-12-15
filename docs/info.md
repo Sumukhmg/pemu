@@ -5,14 +5,18 @@ set built for driving and sampling pins with cycle-exact timing, so protocols su
 SPI and I2C are implemented in firmware rather than fixed logic. See `docs/isa.md` for the
 instruction set.
 
-Current build (flow bring-up stub): continuously transmits the byte on `ui_in[7:0]` as
-8N1 UART at 115200 baud on `uo_out[0]`, with a 60 MHz clock.
+Four state machines run firmware from their own 64-word SRAM. A host (the RP2350 on the
+demo board) loads programs and config and exchanges data through FIFOs over an SPI port
+on `ui[7:5]`/`uo[7]`. Example firmware: UART TX/RX, SPI modes 0-3, I2C with clock
+stretching, all able to run at the same time.
 
 ## How to test
 
-Clock at 60 MHz, release reset, set a byte on `ui_in`, and read `uo_out[0]` with a USB-UART
-adapter at 115200 8N1.
+Clock at 60 MHz. Over the host SPI port, read register 0x07 (expect `0x50454D55`), then
+load `fw/uart_tx.pasm` into SM0 with TX on GPIO 8 (`uo[0]`) and push bytes to it; see
+`test/test.py` for the full sequence.
 
 ## External hardware
 
-A 3.3 V USB-UART adapter on `uo_out[0]`.
+Pull-up resistors (e.g. 4.7k) on the I2C lines when using I2C on `uio`; a USB-UART adapter
+to see UART output.

@@ -6,18 +6,22 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+PROJECT_SOURCES = project.v pemu_host.v pemu_sm.v
 
 ifneq ($(GATES),yes)
 
-# RTL simulation:
+# RTL simulation (SRAM macros use IHP's behavioural model):
 SIM_BUILD				= sim_build/rtl
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+SRAM_MODEL = $(PWD)/sram_model/RM_IHPSG13_1P_64x16_c2.v $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral.v
+COMPILE_ARGS += -DSIM -DFUNCTIONAL
+VERILOG_SOURCES += $(SRAM_MODEL)
 
 else
 
 # Gate level simulation:
 SIM_BUILD				= sim_build/gl
+VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_64x16_c2.v $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral.v
 COMPILE_ARGS    += -DGL_TEST
 COMPILE_ARGS    += -DFUNCTIONAL
 COMPILE_ARGS    += -DSIM
@@ -47,7 +51,7 @@ COCOTB_TEST_MODULES = test
 
 # Single-SM lockstep vs the Python ISS:  make sm  [PROGS=n CYCLES=n SEED=n]
 ifeq ($(TOPLEVEL),sm_tb)
-VERILOG_SOURCES = $(SRC_DIR)/pemu_sm.v $(PWD)/sm_tb.v
+VERILOG_SOURCES = $(SRC_DIR)/pemu_sm.v $(SRAM_MODEL) $(PWD)/sm_tb.v  # replaces the list above
 SIM_BUILD = sim_build/sm
 endif
 

@@ -48,13 +48,13 @@ def rand_instr(r):
 
 
 def rand_prog(r):
-    """32 words; sometimes splice in `set x, v / mov t, x / wait ...` to hit timeouts.
+    """64 words; sometimes splice in `set x, v / mov t, x / wait ...` to hit timeouts.
     15% are directed serial loops (`in/out pins, 1`) for stuffing and CRC."""
     if r.random() < 0.15:
-        return [(2 if r.getrandbits(1) else 3) << 13 | r.randrange(4) << 8 | 1 for _ in range(32)], True
+        return [(2 if r.getrandbits(1) else 3) << 13 | r.randrange(4) << 8 | 1 for _ in range(64)], True
     words = []
-    while len(words) < 32:
-        if r.random() < 0.1 and len(words) <= 29:
+    while len(words) < 64:
+        if r.random() < 0.1 and len(words) <= 61:
             wait = 1 << 13 | r.randrange(4) << 8 | r.getrandbits(1) << 7 | r.randrange(3) << 5 | r.randrange(32)
             words += [7 << 13 | 1 << 5 | r.randint(1, 31),  # set x, v
                       5 << 13 | 3 << 5 | 1,                 # mov t, x
@@ -66,7 +66,7 @@ def rand_prog(r):
 
 def rand_cfg(r):
     w = r.randint(1, 32)
-    wb = r.randrange(32)
+    wb = r.randrange(64)
     return dict(
         clkdiv=r.choice([1, 1, 1, 2, 3]), out_base=r.randrange(24), out_count=r.randint(0, 24),
         set_base=r.randrange(24), set_count=r.randint(0, 5), side_base=r.randrange(24),
@@ -75,7 +75,7 @@ def rand_cfg(r):
         in_shift_right=r.getrandbits(1), out_shift_right=r.getrandbits(1),
         autopush=r.getrandbits(1), autopull=r.getrandbits(1),
         push_thresh=r.randint(1, 32), pull_thresh=r.randint(1, 32),
-        wrap_bottom=wb, wrap_top=r.choice([31, r.randrange(32)]),
+        wrap_bottom=wb, wrap_top=r.choice([63, r.randrange(64)]),
         crc_width=w, crc_poly=r.getrandbits(w), crc_init=r.getrandbits(w),
         crc_reflect=r.getrandbits(1), crc_tap=r.randrange(3),
         stuff_mode=r.randrange(3), stuff_n=r.choice([1, 2, 3, 5, 6, r.randint(1, 15)]),

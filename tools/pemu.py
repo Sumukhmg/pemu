@@ -8,7 +8,7 @@ import re
 import sys
 from collections import Counter
 
-NPINS, IMEM, M32 = 24, 32, 0xFFFFFFFF
+NPINS, IMEM, PAGE, M32 = 24, 64, 32, 0xFFFFFFFF  # jmp reaches its 32-word page
 
 JMP_COND = ["", "!x", "x--", "!y", "y--", "x!=y", "pin", "tmo"]
 WAIT_SRC = ["pin", "gpio", "irq", "fab"]
@@ -56,14 +56,14 @@ def assemble(src, defines=None):
     if meta["wrap_top"] is None:
         meta["wrap_top"] = len(lines) - 1
     assert len(lines) <= IMEM, f"program has {len(lines)} > {IMEM} instructions"
-    return [_encode(l, labels, meta["side_set"]) for l in lines], meta
+    return [_encode(l, labels, meta["side_set"], i) for i, l in enumerate(lines)], meta
 
 
 def _num(tok, labels):
     return labels[tok] if tok in labels else int(tok, 0)
 
 
-def _encode(line, labels, nside):
+def _encode(line, labels, nside, here=0):
     delay, side = 0, 0
     if m := re.search(r"\[(\w+)\]", line):
         delay = int(m.group(1), 0)
@@ -77,8 +77,9 @@ def _encode(line, labels, nside):
     a = [t.strip() for t in rest.replace(",", " ").split()]
 
     if op == "jmp":
-        cond = a[0] if len(a) == 2 else ""
-        code, arg = 0, JMP_COND.index(cond) << 5 | _num(a[-1], labels)
+        cond, tgt = a[0] if len(a) == 2 else "", _num(a[-1], labels)
+        assert tgt // PAGE == here // PAGE, f"jmp crosses a {PAGE}-word page (use mov pc): {line}"
+        code, arg = 0, JMP_COND.index(cond) << 5 | tgt % PAGE
     elif op == "wait":  # wait pol src idx
         code, arg = 1, int(a[0]) << 7 | WAIT_SRC.index(a[1]) << 5 | int(a[2], 0)
     elif op == "in":
@@ -106,6 +107,41 @@ def _encode(line, labels, nside):
         raise ValueError(f"unknown op: {line}")
     dside = (side << (5 - nside) | delay) if nside else delay
     return code << 13 | dside << 8 | arg
+
+
+# ---------------------------------------------------------------- host register map
+# Shared by the cocotb tests and the board host code. See docs/isa.md "Host interface".
+
+REG_CTRL, REG_STATUS, REG_IRQ, REG_PAD_OUT, REG_PAD_OE, REG_PAD_IN, REG_ID = 0, 1, 2, 3, 4, 5, 7
+REG_TXF, REG_RXF = 0x08, 0x0C          # + sm
+REG_SM, REG_SM_IMEM = 0x10, 6          # SM config at 0x10 + 8*sm + k (k = 0..5), IMEM at k = 6
+ID = 0x50454D55
+CRC_TAP = {"off": 0, "out": 1, "in": 2}
+STUFF = {"off": 0, "ones": 1, "any": 2}
+
+
+def pack_cfg(meta, **cfg):
+    """SM config -> the six 32-bit config words (k = 0..5). Same defaults as the ISS."""
+    c = dict(clkdiv=1, out_base=0, out_count=1, set_base=0, set_count=1, side_base=0,
+             side_pindirs=False, in_base=0, jmp_pin=0, in_shift_right=True,
+             out_shift_right=True, autopush=False, autopull=False, push_thresh=32,
+             pull_thresh=32, crc_width=1, crc_poly=0, crc_init=0, crc_reflect=False,
+             crc_tap="off", stuff_mode="off", stuff_n=0)
+    c.update(meta, **cfg)
+    tap = CRC_TAP.get(c["crc_tap"], c["crc_tap"])
+    stuff = STUFF.get(c["stuff_mode"], c["stuff_mode"])
+    return [
+        c["clkdiv"],
+        c["out_base"] | c["out_count"] << 5 | c["set_base"] << 10 | c["set_count"] << 15
+        | c["side_base"] << 18 | c["side_set"] << 23 | int(c["side_pindirs"]) << 25 | c["in_base"] << 26,
+        c["jmp_pin"] | c["wrap_bottom"] << 5 | c["wrap_top"] << 11 | int(c["in_shift_right"]) << 17
+        | int(c["out_shift_right"]) << 18 | int(c["autopush"]) << 19 | int(c["autopull"]) << 20
+        | (c["push_thresh"] & 63) << 21,
+        c["crc_width"] | int(c["crc_reflect"]) << 6 | tap << 7 | stuff << 9 | c["stuff_n"] << 11
+        | (c["pull_thresh"] & 63) << 15,
+        c["crc_poly"],
+        c["crc_init"],
+    ]
 
 
 # ---------------------------------------------------------------- ISS
@@ -150,7 +186,7 @@ class SM:
             fb = (self.crc ^ b) & 1
             self.crc >>= 1
             if fb:
-                self.crc ^= bitrev(p, w)
+                self.crc ^= p  # reflected mode: host supplies the poly bit-reversed
         else:
             fb = (self.crc >> (w - 1) ^ b) & 1
             self.crc = self.crc << 1 & mask(w)
@@ -221,7 +257,7 @@ class SM:
         self.delay = delay
 
     def _op0(self, a):  # jmp
-        cond, addr = JMP_COND[a >> 5], a & 31
+        cond, addr = JMP_COND[a >> 5], self.pc & ~(PAGE - 1) | a & 31
         take = {"": True, "!x": self.x == 0, "!y": self.y == 0, "x!=y": self.x != self.y,
                 "x--": self.x != 0, "y--": self.y != 0, "tmo": self.tmo,
                 "pin": self._pins_read(self.c["jmp_pin"], 1) == 1}[cond]
@@ -309,7 +345,7 @@ class SM:
         elif dst == "isr":
             self.isr, self.isr_cnt = data, n
         elif dst == "pc":
-            return data & 31
+            return data % IMEM
         elif dst == "exec":
             raise NotImplementedError("out exec")
         return None
@@ -348,7 +384,7 @@ class SM:
         elif dst == "t":
             self.t = v & 0xFFFF
         elif dst == "pc":
-            return v & 31
+            return v % IMEM
         elif dst == "isr":
             self.isr, self.isr_cnt = v, 0
         elif dst == "osr":
@@ -456,7 +492,7 @@ def demo():
     # CRC-16/USB over "123456789" via the out-pin tap: check value 0xB4C8
     chip = Chip()
     sm = chip.load(SERIAL_OUT, autopull=True, pull_thresh=8, crc_width=16,
-                   crc_poly=0x8005, crc_init=0xFFFF, crc_reflect=True, crc_tap="out")
+                   crc_poly=bitrev(0x8005, 16), crc_init=0xFFFF, crc_reflect=True, crc_tap="out")
     sm.txf += list(b"123456789")
     chip.step(9 * 8 * 8 + 16)
     assert sm.crc ^ 0xFFFF == 0xB4C8, hex(sm.crc ^ 0xFFFF)
