@@ -6,6 +6,7 @@ Usage:  python3 tools/pemu.py            # run self-check
 """
 import re
 import sys
+from collections import Counter
 
 NPINS, IMEM, M32 = 24, 32, 0xFFFFFFFF
 
@@ -119,7 +120,8 @@ class SM:
         self.txf, self.rxf = [], []
         self.waiting = self.t_active = self.tmo = False
         self.crc = c["crc_init"]
-        self.run_bit, self.run_len = -1, 0
+        self.run_bit, self.run_len = 0, 0
+        self.ev = Counter()  # coverage events, for tests
 
     # --- helpers
     def _pins_write(self, base, n, val, oe=False):
@@ -131,7 +133,7 @@ class SM:
                 self.chip.out = self.chip.out & ~(1 << p) | b << p
 
     def _pins_read(self, base, n):
-        v = self.chip.read()
+        v, base = self.chip.snap, base % NPINS
         v = (v >> base | v << (NPINS - base)) & mask(NPINS)
         return v & mask(n)
 
@@ -153,7 +155,7 @@ class SM:
         return m != "off" and self.run_len >= self.c["stuff_n"] and (m == "any" or self.run_bit == 1)
 
     def _run_track(self, b):
-        self.run_len = self.run_len + 1 if b == self.run_bit else 1
+        self.run_len = min(15, self.run_len + 1) if b == self.run_bit else 1
         self.run_bit = b
 
     def _advance(self):
@@ -198,7 +200,8 @@ class SM:
         delay = ds & mask(5 - ns) if ns else ds
         if ns:
             self._pins_write(self.c["side_base"], ns, ds >> (5 - ns))
-        done = getattr(self, f"_op{op}")(arg)  # False = stall, None = advance, int = jump target
+        done = getattr(self, f"_op{op}")(arg)
+        self.ev[f"op{op}_{'stall' if done is False else 'exec'}"] += 1  # False = stall, None = advance, int = jump target
         if done is False:
             return
         if done is True:  # re-execute same instruction (stuff bit) after delay
@@ -230,17 +233,18 @@ class SM:
         if src == "pin":
             met = self._pins_read(self.c["in_base"] + idx, 1) == pol
         elif src == "gpio":
-            met = self.chip.read() >> idx & 1 == pol
+            met = self.chip.snap >> idx & 1 == pol
         elif src == "irq":
-            met = self.chip.irq >> (idx & 7) & 1 == pol
+            met = self.chip.irq_snap >> (idx & 7) & 1 == pol
             if met and pol:
-                self.chip.irq &= ~(1 << (idx & 7))
+                self.chip.irq_clr |= 1 << (idx & 7)
         else:
             raise NotImplementedError("fabric")  # ponytail: fabric model lands in W3
         if not met and self.t_active:
             self.t -= 1
             if self.t == 0:
                 met, self.tmo = True, True
+                self.ev["wait_timeout"] += 1
         if met:
             self.waiting = False
             return None
@@ -257,12 +261,15 @@ class SM:
         if src == "pins" and n == 1:
             if self._stuff_due():  # destuff: drop this bit
                 self._run_track(data & 1)
+                self.ev["destuff"] += 1
                 return None
             self._run_track(data & 1)
             if self.c["crc_tap"] == "in":
                 self._crc_bit(data & 1)
+                self.ev["crc_in"] += 1
         self._shift_in(data, n)
         if autopush:
+            self.ev["autopush"] += 1
             self.rxf.append(self.isr)
             self.isr = self.isr_cnt = 0
         return None
@@ -273,11 +280,13 @@ class SM:
             b = 1 - self.run_bit
             self._pins_write(self.c["out_base"], 1, b)
             self._run_track(b)
+            self.ev["stuff"] += 1
             return True
         if self.c["autopull"] and self.osr_cnt >= self.c["pull_thresh"]:
             if not self.txf:
                 return False
             self.osr, self.osr_cnt = self.txf.pop(0), 0
+            self.ev["autopull"] += 1
         data = self._shift_out(n)
         if dst == "pins":
             self._pins_write(self.c["out_base"], min(n, self.c["out_count"]), data)
@@ -285,6 +294,7 @@ class SM:
                 self._run_track(data)
                 if self.c["crc_tap"] == "out":
                     self._crc_bit(data)
+                    self.ev["crc_out"] += 1
         elif dst == "pindirs":
             self._pins_write(self.c["out_base"], min(n, self.c["out_count"]), data, oe=True)
         elif dst in ("x", "y"):
@@ -343,15 +353,17 @@ class SM:
     def _op6(self, a):  # irq
         clear, wait, idx = a >> 6 & 1, a >> 5 & 1, a & 7
         if clear:
-            self.chip.irq &= ~(1 << idx)
+            self.chip.irq_clr |= 1 << idx
             return None
         if not self.waiting:
-            self.chip.irq |= 1 << idx
-            self.waiting = bool(wait)
-        if self.waiting:
-            if self.chip.irq >> idx & 1:
+            self.chip.irq_set |= 1 << idx
+            if wait:
+                self.waiting = True
                 return False
-            self.waiting = False
+            return None
+        if self.chip.irq_snap >> idx & 1:
+            return False
+        self.waiting = False
         return None
 
     def _op7(self, a):  # set
@@ -368,6 +380,7 @@ class SM:
 class Chip:
     def __init__(self):
         self.out = self.oe = self.irq = self.ext = 0
+        self.snap = self.irq_snap = self.irq_set = self.irq_clr = 0
         self.sms = []
 
     def read(self):
@@ -382,8 +395,12 @@ class Chip:
 
     def step(self, n=1):
         for _ in range(n):
+            # SMs see pins/IRQs as registered at the start of the cycle (like RTL flops).
+            # Pin writes: later SMs win. IRQ: clear then set, so set wins.
+            self.snap, self.irq_snap, self.irq_set, self.irq_clr = self.read(), self.irq, 0, 0
             for sm in self.sms:
                 sm.tick()
+            self.irq = self.irq & ~self.irq_clr | self.irq_set
 
 
 # ---------------------------------------------------------------- self-check
@@ -445,12 +462,11 @@ def demo():
     tr = _trace(chip, tx, 0, 8 * 18)[::8]
     assert tr[:7] == [1] * 6 + [0], tr
     assert tr[7:14] == [1] * 6 + [0], tr
-    rx = SM(chip, assemble("in pins, 1 [7]")[0], {"side_set": 0, "wrap_bottom": 0, "wrap_top": 0},
-            stuff_mode="ones", stuff_n=6, autopush=True, push_thresh=16, in_shift_right=True)
+    chip = Chip()
+    rx = chip.load("in pins, 1 [7]", stuff_mode="ones", stuff_n=6, autopush=True, push_thresh=16)
     for b in tr[:18]:
-        chip.ext, chip.oe = b, 0
-        for _ in range(8):
-            rx.tick()
+        chip.ext = b
+        chip.step(8)
     assert rx.rxf[0] >> 16 == 0xFFFF, hex(rx.rxf[0])
     print("pemu self-check: OK")
 

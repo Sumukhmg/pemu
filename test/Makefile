@@ -45,5 +45,16 @@ TOPLEVEL = tb
 # List test modules to run, separated by commas and without the .py suffix:
 COCOTB_TEST_MODULES = test
 
+# Single-SM lockstep vs the Python ISS:  make sm  [PROGS=n CYCLES=n SEED=n]
+ifeq ($(TOPLEVEL),sm_tb)
+VERILOG_SOURCES = $(SRC_DIR)/pemu_sm.v $(PWD)/sm_tb.v
+SIM_BUILD = sim_build/sm
+endif
+
+.DEFAULT_GOAL := sim
+.PHONY: sm
+sm:
+	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_sm sim
+
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

@@ -30,6 +30,9 @@ jobs:
           make
           # make will return success even if the tests fail, so check results.xml for failed tests
           python -m cocotb_tools.check_results results.xml
+          # SM core vs golden ISS, constrained-random lockstep
+          make sm PROGS=200 CYCLES=400
+          python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
         uses: test-summary/action@v2.6

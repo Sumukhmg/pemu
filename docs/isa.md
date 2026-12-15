@@ -16,6 +16,13 @@ model disagree, the model wins and this doc gets fixed.
 - **Pin fabric** (not ISA-visible except as a WAIT/IN source): 32 LUT4s sit between SM pin
   outputs and the pads, and between pads and SM inputs. See Fabric.
 
+**Timing rules (what the RTL and ISS agree on):** an SM sees pins and IRQ flags as they
+were at the start of the cycle (registered). Pin writes take effect at the end of the
+cycle; side-set is applied first and the instruction's own pin write overrides it; when
+several SMs write the same pin, the higher-numbered SM wins. IRQ flags: clears apply,
+then sets (set wins). Host FIFO pushes/pops become visible to the SM the next cycle.
+Pin bases must be 0–23 and counts ≤ 24.
+
 Every instruction takes 1 cycle (of the SM's divided clock) plus its delay, except stalls
 (blocking WAIT, PUSH/PULL on full/empty, stuff-bit insertion).
 
@@ -96,7 +103,15 @@ SPI target on `ui[4]=SCK, ui[5]=CS_n, ui[6]=MOSI, uo[7]=MISO`, `ui[7]=IRQ_out`? 
 Commands: write IMEM, write config, write TX FIFO, read RX FIFO, read status,
 enable/disable/restart SMs, read LA buffer. Host = RP2350 on the TT demo board.
 
+Bit stuffing inserts the stuff bit by re-executing the `out` instruction for one slot
+(its delay included), so stuffing protocols should be written as one-instruction bit
+loops (`out pins, 1 [k]` with autopull and `.wrap`), as in the self-check.
+
 ## Open questions
+
+0. Area: one SM synthesizes to ~9.6K generic gates (≈1K flops; the rest mostly barrel
+   shifters and pin rotators). 4 SMs need trimming to fit 32 tiles: share one pin
+   rotator, one shifter per SM, maybe 16-word IMEM. Measure real IHP cells in W3.
 
 1. 32 instructions per SM enough for USB-LS RX? (PIO does it in ~2 SMs.) Option: let a
    disabled neighbour SM lend its IMEM (64-instr programs).
