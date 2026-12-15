@@ -19,6 +19,9 @@
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 16.6,
 
+  "//": "The PDK default (DELAY 4) gave 578K um^2 of cells and 103% Metal3 demand: unroutable. We have setup slack to trade.",
+  "SYNTH_STRATEGY": "AREA 0",
+
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,

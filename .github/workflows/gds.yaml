@@ -1,8 +1,19 @@
 name: gds
 
+# A chip build takes over an hour: only run it when something that affects the layout
+# changes (or by hand), and drop a running build when a newer one starts.
 on:
   push:
+    paths:
+      - 'src/**'
+      - 'info.yaml'
+      - '*.py'
+      - '.github/workflows/gds.yaml'
   workflow_dispatch:
+
+concurrency:
+  group: gds-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   gds:

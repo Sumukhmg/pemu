@@ -157,8 +157,11 @@ restart bits set.
 | one shared pin-write rotator | 88.6K | |
 | one shared 64-bit funnel shifter | 80.5K | IN and OUT never shift in the same cycle |
 
-Whole chip (4 SMs, host port, pads, config): 380K µm² cells + 4 × 15.2K macros = 441K of
-the 8×4 tile's 1.21M µm² core.
+These are area-optimized yosys estimates, good for comparing RTL changes but optimistic in
+absolute terms. Whole chip: 380K µm² of cells by this estimate. The first LibreLane build
+(PDK default `SYNTH_STRATEGY` = `DELAY 4`) measured **578K µm²** of cells, 639K with the 4
+SRAM macros: 53% of the 1.21M µm² core. It failed routing (Metal3 demand 103.5%), so the
+build now uses `AREA 0`.
 
 ## Open questions
 
