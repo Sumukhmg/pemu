@@ -17,6 +17,8 @@ module sm_tb ();
   reg [4:0] out_base = 0, out_count = 1, set_base = 0, side_base = 0, in_base = 0, jmp_pin = 0;
   reg [2:0] set_count = 1;
   reg [1:0] side_set = 0;
+  reg side_pindirs = 0;
+  reg [23:0] out_init = 0, oe_init = 0;  // host pad registers, loaded at reset
   reg in_shift_right = 1, out_shift_right = 1, autopush = 0, autopull = 0;
   reg [5:0] push_thresh = 32, pull_thresh = 32;
   reg [4:0] wrap_bottom = 0, wrap_top = 31;
@@ -38,7 +40,7 @@ module sm_tb ();
   wire [31:0] rx_data;
 
   always @(posedge clk) if (!rst_n) begin
-    out <= 0; oe <= 0; irq <= 0;
+    out <= out_init; oe <= oe_init; irq <= 0;
   end else begin
     out <= out & ~out_wmask | out_wdata;
     oe  <= oe & ~oe_wmask | oe_wdata;

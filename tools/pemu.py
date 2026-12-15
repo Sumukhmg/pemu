@@ -29,13 +29,20 @@ def bitrev(v, n=32):
 
 # ---------------------------------------------------------------- assembler
 
-def assemble(src):
+def assemble(src, defines=None):
     """Return (words, meta). meta: side_set, wrap_bottom, wrap_top."""
     lines, labels, meta = [], {}, {"side_set": 0, "wrap_bottom": 0, "wrap_top": None}
+    defs = {}
     for raw in src.splitlines():
         line = re.split(r";|//", raw)[0].strip().lower()
         if not line:
             continue
+        if line.startswith(".define"):  # .define NAME value  (overridable by `defines`)
+            _, k, v = line.split()
+            defs.setdefault(k, v)
+            continue
+        for k, v in {**defs, **{k.lower(): str(v) for k, v in (defines or {}).items()}}.items():
+            line = re.sub(rf"\b{k}\b", v, line)
         if line.startswith(".side_set"):
             meta["side_set"] = int(line.split()[1])
         elif line == ".wrap_target":
@@ -107,7 +114,7 @@ class SM:
     def __init__(self, chip, words, meta, **cfg):
         self.chip, self.imem = chip, list(words) + [0] * (IMEM - len(words))
         c = dict(clkdiv=1, out_base=0, out_count=1, set_base=0, set_count=1,
-                 side_base=0, in_base=0, jmp_pin=0, in_shift_right=True,
+                 side_base=0, side_pindirs=False, in_base=0, jmp_pin=0, in_shift_right=True,
                  out_shift_right=True, autopush=False, autopull=False,
                  push_thresh=32, pull_thresh=32, crc_width=0, crc_poly=0,
                  crc_init=0, crc_reflect=False, crc_tap="off",
@@ -199,7 +206,7 @@ class SM:
         ns = self.c["side_set"]
         delay = ds & mask(5 - ns) if ns else ds
         if ns:
-            self._pins_write(self.c["side_base"], ns, ds >> (5 - ns))
+            self._pins_write(self.c["side_base"], ns, ds >> (5 - ns), oe=self.c["side_pindirs"])
         done = getattr(self, f"_op{op}")(arg)
         self.ev[f"op{op}_{'stall' if done is False else 'exec'}"] += 1  # False = stall, None = advance, int = jump target
         if done is False:
@@ -387,8 +394,8 @@ class Chip:
         """Pad values as SMs see them: driven pins read back, others from outside."""
         return (self.out & self.oe | self.ext & ~self.oe) & mask(NPINS)
 
-    def load(self, src, **cfg):
-        words, meta = assemble(src)
+    def load(self, src, defines=None, **cfg):
+        words, meta = assemble(src, defines)
         sm = SM(self, words, meta, **cfg)
         self.sms.append(sm)
         return sm

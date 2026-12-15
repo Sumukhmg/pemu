@@ -52,9 +52,13 @@ SIM_BUILD = sim_build/sm
 endif
 
 .DEFAULT_GOAL := sim
-.PHONY: sm
+.PHONY: sm fw
 sm:
 	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_sm sim
+
+# Firmware (fw/*.pasm) on the SM RTL against UART/SPI/I2C peers
+fw:
+	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_fw sim
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

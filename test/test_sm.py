@@ -70,7 +70,8 @@ def rand_cfg(r):
     return dict(
         clkdiv=r.choice([1, 1, 1, 2, 3]), out_base=r.randrange(24), out_count=r.randint(0, 24),
         set_base=r.randrange(24), set_count=r.randint(0, 5), side_base=r.randrange(24),
-        side_set=r.randint(0, 2), in_base=r.randrange(24), jmp_pin=r.randrange(24),
+        side_set=r.randint(0, 2), side_pindirs=r.getrandbits(1),
+        out_init=r.getrandbits(24), oe_init=r.getrandbits(24), in_base=r.randrange(24), jmp_pin=r.randrange(24),
         in_shift_right=r.getrandbits(1), out_shift_right=r.getrandbits(1),
         autopush=r.getrandbits(1), autopull=r.getrandbits(1),
         push_thresh=r.randint(1, 32), pull_thresh=r.randint(1, 32),
@@ -85,7 +86,8 @@ def iss_cfg(c):
     c = dict(c)
     c["crc_tap"] = ["off", "out", "in"][c["crc_tap"]]
     c["stuff_mode"] = ["off", "ones", "any"][c["stuff_mode"]]
-    for k in ("in_shift_right", "out_shift_right", "autopush", "autopull", "crc_reflect"):
+    c.pop("out_init"), c.pop("oe_init")
+    for k in ("in_shift_right", "out_shift_right", "autopush", "autopull", "crc_reflect", "side_pindirs"):
         c[k] = bool(c[k])
     meta = {k: c.pop(k) for k in ("side_set", "wrap_bottom", "wrap_top")}
     return meta, c
@@ -126,6 +128,7 @@ async def run_one(dut, r, idx):
     dut.rst_n.value = 1
 
     chip = pemu.Chip()
+    chip.out, chip.oe = cfg["out_init"], cfg["oe_init"]
     meta, icfg = iss_cfg(cfg)
     sm = pemu.SM(chip, words, meta, **icfg)
     chip.sms.append(sm)

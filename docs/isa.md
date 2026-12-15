@@ -68,11 +68,26 @@ Programs written for RP2040 PIO port with mechanical changes (`!osre` → autopu
 | reg | fields |
 |---|---|
 | CLKDIV | int[15:0], frac[7:0] |
-| PINCTRL | out_base, out_count, set_base, set_count, side_base, sideset_count, in_base, jmp_pin |
+| PINCTRL | out_base, out_count, set_base, set_count, side_base, sideset_count, side_pindirs (side-set drives OE, for open drain), in_base, jmp_pin |
 | SHIFTCTRL | in_shift_right, out_shift_right, autopush, autopull, push_thresh, pull_thresh |
 | EXECCTRL | wrap_bottom, wrap_top, in_filter (off / 2-FF sync / 3-sample majority) |
 | CRCCFG | width (1–32), poly, init, reflect, tap (off / out-pin / in-pin) |
 | STUFFCFG | mode (off / ones / any), run length N (1–15) |
+
+Chip-level host registers also set each pad's initial value and direction (loaded at
+reset), e.g. UART TX idling high.
+
+## Firmware (`fw/`)
+
+| program | words | notes |
+|---|---|---|
+| `uart_tx.pasm` | 6 | 8N1, 8 cycles/bit; 115200 baud at clkdiv 65 |
+| `uart_rx.pasm` | 9 | mid-bit sampling, framing error → IRQ 4 |
+| `spi_cpha0.pasm` / `spi_cpha1.pasm` | 8 | controller; CPOL via `.define IDLE/LEAD` → all 4 modes |
+| `i2c.pasm` | 21 | controller, open drain, START/repeated START/STOP, ACK/NACK, clock stretching; `Q` sets the speed |
+
+`.define NAME value` in a program can be overridden at assembly time
+(`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz.
 
 ## Generic protocol assists
 

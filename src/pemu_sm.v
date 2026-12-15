@@ -20,6 +20,7 @@ module pemu_sm (
     input  wire [2:0]  set_count,
     input  wire [4:0]  side_base,
     input  wire [1:0]  side_set,
+    input  wire        side_pindirs,              // side-set drives OE instead of value
     input  wire [4:0]  in_base, jmp_pin,
     input  wire        in_shift_right, out_shift_right, autopush, autopull,
     input  wire [5:0]  push_thresh, pull_thresh,  // 1..32
@@ -182,7 +183,7 @@ module pemu_sm (
   reg [3:0]  n_run_len;
   reg        tx_pop, rx_push;
   reg [31:0] rx_push_data;
-  reg [23:0] op_mask, op_data;
+  reg [23:0] op_mask, op_data, op_oe_mask, op_oe_data;
   reg        met, t_act, jtake, b;
   reg [4:0]  wcnt;
   reg [31:0] mov_v;
@@ -193,7 +194,7 @@ module pemu_sm (
     n_isr_cnt = isr_cnt; n_osr_cnt = osr_cnt; n_t = t; n_waiting = waiting;
     n_t_active = t_active; n_tmo = tmo; n_run_bit = run_bit; n_run_len = run_len;
     tx_pop = 0; rx_push = 0; rx_push_data = isr; irq_set = 0; irq_clr = 0;
-    op_mask = 0; op_data = 0; oe_wmask = 0; oe_wdata = 0;
+    op_mask = 0; op_data = 0; op_oe_mask = 0; op_oe_data = 0;
     res = ADV; target = 0; met = 0; t_act = 0; jtake = 0; b = 0; wcnt = 0; mov_v = 0;
 
     if (en && tick && delay != 0) n_delay = delay - 5'd1;
@@ -272,8 +273,8 @@ module pemu_sm (
               3'd1: n_x = out_data;
               3'd2: n_y = out_data;
               3'd4: begin
-                oe_wmask = rotl24(mask24({1'b0, wcnt}), out_base);
-                oe_wdata = rotl24(out_data[23:0], out_base) & oe_wmask;
+                op_oe_mask = rotl24(mask24({1'b0, wcnt}), out_base);
+                op_oe_data = rotl24(out_data[23:0], out_base) & op_oe_mask;
               end
               3'd5: begin res = JUMP; target = out_data[4:0]; end
               3'd6: begin n_isr = out_data; n_isr_cnt = n; end
@@ -336,8 +337,8 @@ module pemu_sm (
             3'd1: n_x = {27'd0, arg[4:0]};
             3'd2: n_y = {27'd0, arg[4:0]};
             3'd3: begin
-              oe_wmask = rotl24(mask24({3'd0, set_count}), set_base);
-              oe_wdata = rotl24({19'd0, arg[4:0]}, set_base) & oe_wmask;
+              op_oe_mask = rotl24(mask24({3'd0, set_count}), set_base);
+              op_oe_data = rotl24({19'd0, arg[4:0]}, set_base) & op_oe_mask;
             end
             default: ;
           endcase
@@ -354,13 +355,19 @@ module pemu_sm (
   end
 
   // side-set first, instruction pin writes override
+  wire [23:0] side_mask = issue && side_set != 0 ? rotl24(mask24({4'd0, side_set}), side_base) : 24'd0;
+  wire [23:0] side_data = rotl24({19'd0, sval}, side_base) & side_mask;
   always @(*) begin
     out_wmask = op_mask;
     out_wdata = op_data;
-    if (issue && side_set != 0) begin
-      out_wmask = op_mask | rotl24(mask24({4'd0, side_set}), side_base);
-      out_wdata = op_data | (rotl24({19'd0, sval}, side_base) & ~op_mask &
-                             rotl24(mask24({4'd0, side_set}), side_base));
+    oe_wmask  = op_oe_mask;
+    oe_wdata  = op_oe_data;
+    if (side_pindirs) begin
+      oe_wmask = op_oe_mask | side_mask;
+      oe_wdata = op_oe_data | (side_data & ~op_oe_mask);
+    end else begin
+      out_wmask = op_mask | side_mask;
+      out_wdata = op_data | (side_data & ~op_mask);
     end
   end
 

@@ -33,6 +33,9 @@ jobs:
           # SM core vs golden ISS, constrained-random lockstep
           make sm PROGS=200 CYCLES=400
           python -m cocotb_tools.check_results results.xml
+          # firmware vs UART/SPI/I2C peers
+          make fw
+          python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
         uses: test-summary/action@v2.6
