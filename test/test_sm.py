@@ -48,7 +48,10 @@ def rand_instr(r):
 
 
 def rand_prog(r):
-    """32 words; sometimes splice in `set x, v / mov t, x / wait ...` to hit timeouts."""
+    """32 words; sometimes splice in `set x, v / mov t, x / wait ...` to hit timeouts.
+    15% are directed serial loops (`in/out pins, 1`) for stuffing and CRC."""
+    if r.random() < 0.15:
+        return [(2 if r.getrandbits(1) else 3) << 13 | r.randrange(4) << 8 | 1 for _ in range(32)], True
     words = []
     while len(words) < 32:
         if r.random() < 0.1 and len(words) <= 29:
@@ -58,7 +61,7 @@ def rand_prog(r):
                       wait]
         else:
             words.append(rand_instr(r))
-    return words
+    return words, False
 
 
 def rand_cfg(r):
@@ -106,8 +109,10 @@ def compare(dut, chip, sm, ctx):
 
 
 async def run_one(dut, r, idx):
-    words = rand_prog(r)
+    words, serial = rand_prog(r)
     cfg = rand_cfg(r)
+    if serial:
+        cfg.update(stuff_mode=r.randint(1, 2), crc_tap=r.randint(1, 2), side_set=0)
     for k, v in cfg.items():
         getattr(dut, k).value = v
     dut.rst_n.value = 0
@@ -126,12 +131,15 @@ async def run_one(dut, r, idx):
     chip.sms.append(sm)
     ctx = f"seed={SEED} prog={idx}"
     compare(dut, chip, sm, ctx + " cyc=0")
+    push_p, pop_p = r.choice([0.02, 0.3, 0.9]), r.choice([0.02, 0.3, 0.9])  # FIFO full/empty extremes
 
     for cyc in range(1, CYCLES):
-        if r.random() < 0.2:
+        if r.random() < 0.3:  # mostly single-pin toggles: realistic runs, hits destuff
+            chip.ext ^= 1 << r.randrange(24)
+        elif r.random() < 0.03:
             chip.ext = r.getrandbits(24)
-        push = len(sm.txf) < 4 and r.random() < 0.3
-        pop = len(sm.rxf) > 0 and r.random() < 0.3
+        push = len(sm.txf) < 4 and r.random() < push_p
+        pop = len(sm.rxf) > 0 and r.random() < pop_p
         data = r.getrandbits(32)
         dut.ext.value = chip.ext
         dut.tx_push.value, dut.tx_data.value, dut.rx_pop.value = push, data, pop
