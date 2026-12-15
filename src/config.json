@@ -22,9 +22,22 @@
   "//": "The PDK default (DELAY 4) gave 578K um^2 of cells and 103% Metal3 demand: unroutable. We have setup slack to trade.",
   "SYNTH_STRATEGY": "AREA 0",
 
+  "//": "The CMOS5L PDK leaves LAYERS_RC empty (IHP-Open-PDK issue 1282), so PnR assumes 9.2e-5 pF/um of wire;",
+  "//": "extraction of our routed chip gives 1.80e-4. These are sg13g2's fitted values (tech LEF for TopMetal1).",
+  "LAYERS_RC": {
+    "*": {
+      "Metal1": { "res": 8.54576e-3, "cap": 1e-10 },
+      "Metal2": { "res": 2.53519e-3, "cap": 1.69121e-4 },
+      "Metal3": { "res": 1.54329e-3, "cap": 1.82832e-4 },
+      "Metal4": { "res": 6.31424e-4, "cap": 1.66454e-4 },
+      "TopMetal1": { "res": 1.280488e-5, "cap": 1.108496e-4 }
+    }
+  },
+  "RUN_POST_GRT_RESIZER_TIMING": 1,
+
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.15,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -51,7 +64,7 @@
         "g_sm[3].sm.imem": { "location": [1352.16, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_64x16_c2.gds"],
-      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_64x16_c2.lef"],
+      "lef": ["dir::RM_IHPSG13_1P_64x16_c2.lef"],
       "lib": {
         "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_64x16_c2_typ_1p20V_25C.lib"],
         "*_fast_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_64x16_c2_fast_1p32V_m55C.lib"],
