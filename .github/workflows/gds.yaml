@@ -1,14 +1,8 @@
 name: gds
 
-# A chip build takes over an hour: only run it when something that affects the layout
-# changes (or by hand), and drop a running build when a newer one starts.
+# A chip build costs about 3 hours of the free Actions minutes, so it only runs by hand:
+#   gh workflow run gds
 on:
-  push:
-    paths:
-      - 'src/**'
-      - 'info.yaml'
-      - '*.py'
-      - '.github/workflows/gds.yaml'
   workflow_dispatch:
 
 concurrency:
