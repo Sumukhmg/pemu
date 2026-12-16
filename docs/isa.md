@@ -162,7 +162,9 @@ absolute terms. Whole chip: 380K µm² of cells by this estimate. The first Libr
 (PDK default `SYNTH_STRATEGY` = `DELAY 4`) measured **578K µm²** of cells, 639K with the 4
 SRAM macros: 53% of the 1.21M µm² core. It failed routing (Metal3 demand 103.5%), so the
 build now uses `AREA 0`. That second build routed with 0 DRC errors at 560K µm² including
-macros (46%), and held 60 MHz at the typical (72 MHz) but not the slow corner (44 MHz).
+macros (46%), and held 60 MHz at the typical (72 MHz) but not the slow corner (44 MHz). The PDK's empty
+`LAYERS_RC` was the cause: with fitted wire values the third build passed LVS, antenna, IR drop
+and hold, and missed slow-corner setup by 0.50 ns on 19 paths into the pad registers.
 
 ## Open questions
 
