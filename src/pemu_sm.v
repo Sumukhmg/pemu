@@ -364,14 +364,26 @@ module pemu_sm (
     end
   end
 
+  // Pin write requests are registered here, so SRAM access + decode + shift and rotate +
+  // four-way pad merge are separate cycles. Every pin write lands one cycle later.
+  reg        side_en_q, pw_en_q, pw_oe_q;
+  reg [1:0]  sval_q;
+  reg [4:0]  pw_base_q, pw_cnt_q;
+  reg [23:0] pw_val_q;
+  always @(posedge clk) begin
+    side_en_q <= rst_n && issue && side_set != 0;
+    pw_en_q   <= rst_n && pw_en;
+    sval_q <= sval[1:0]; pw_oe_q <= pw_oe; pw_base_q <= pw_base; pw_cnt_q <= pw_cnt; pw_val_q <= pw_val;
+  end
+
   // side-set first, instruction pin writes override
-  wire [23:0] side_mask = issue && side_set != 0 ? rotl24(mask24({4'd0, side_set}), side_base) : 24'd0;
-  wire [23:0] side_data = rotl24({19'd0, sval}, side_base) & side_mask;
+  wire [23:0] side_mask = side_en_q ? rotl24(mask24({4'd0, side_set}), side_base) : 24'd0;
+  wire [23:0] side_data = rotl24({22'd0, sval_q}, side_base) & side_mask;
   // one shared rotator for every instruction pin write
-  wire [23:0] pw_mask = pw_en ? rotl24(mask24({1'b0, pw_cnt}), pw_base) : 24'd0;
-  wire [23:0] pw_data = rotl24(pw_val, pw_base) & pw_mask;
-  wire [23:0] op_mask = pw_oe ? 24'd0 : pw_mask, op_data = pw_oe ? 24'd0 : pw_data;
-  wire [23:0] op_oe_mask = pw_oe ? pw_mask : 24'd0, op_oe_data = pw_oe ? pw_data : 24'd0;
+  wire [23:0] pw_mask = pw_en_q ? rotl24(mask24({1'b0, pw_cnt_q}), pw_base_q) : 24'd0;
+  wire [23:0] pw_data = rotl24(pw_val_q, pw_base_q) & pw_mask;
+  wire [23:0] op_mask = pw_oe_q ? 24'd0 : pw_mask, op_data = pw_oe_q ? 24'd0 : pw_data;
+  wire [23:0] op_oe_mask = pw_oe_q ? pw_mask : 24'd0, op_oe_data = pw_oe_q ? pw_data : 24'd0;
   always @(*) begin
     out_wmask = op_mask;
     out_wdata = op_data;

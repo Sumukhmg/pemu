@@ -18,8 +18,9 @@ model disagree, the model wins and this doc gets fixed.
   outputs and the pads, and between pads and SM inputs. See Fabric.
 
 **Timing rules (what the RTL and ISS agree on):** an SM sees pins and IRQ flags as they
-were at the start of the cycle (registered). Pin writes take effect at the end of the
-cycle; side-set is applied first and the instruction's own pin write overrides it; when
+were at the start of the cycle (registered). Pin writes reach the pad registers
+one cycle after the instruction issues (all pin writes alike, so output timing between
+them is unaffected; an SM first sees its own write two cycles after issuing it); side-set is applied first and the instruction's own pin write overrides it; when
 several SMs write the same pin, the higher-numbered SM wins. IRQ flags: clears apply,
 then sets (set wins). Host FIFO pushes/pops become visible to the SM the next cycle.
 Pin bases must be 0–23 and counts ≤ 24.
@@ -164,7 +165,9 @@ SRAM macros: 53% of the 1.21M µm² core. It failed routing (Metal3 demand 103.5
 build now uses `AREA 0`. That second build routed with 0 DRC errors at 560K µm² including
 macros (46%), and held 60 MHz at the typical (72 MHz) but not the slow corner (44 MHz). The PDK's empty
 `LAYERS_RC` was the cause: with fitted wire values the third build passed LVS, antenna, IR drop
-and hold, and missed slow-corner setup by 0.50 ns on 19 paths into the pad registers.
+and hold, and missed slow-corner setup by 0.50 ns on 19 paths into the pad registers. Asking the
+resizer for 1 ns of margin (fourth build) left 0.29 ns on 4 such paths, so pin write requests
+are now registered ahead of the pin rotator (+0.8% cells, one cycle of output latency).
 
 ## Open questions
 

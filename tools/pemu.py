@@ -164,10 +164,19 @@ class SM:
         self.waiting = self.t_active = self.tmo = False
         self.crc = c["crc_init"]
         self.run_bit, self.run_len = 0, 0
+        self.pend = []       # pin writes issued this cycle, on the pads one cycle later
         self.ev = Counter()  # coverage events, for tests
 
     # --- helpers
     def _pins_write(self, base, n, val, oe=False):
+        self.pend.append((base, n, val, oe))
+
+    def commit_pins(self):
+        for base, n, val, oe in self.pend:
+            self._pins_commit(base, n, val, oe)
+        self.pend = []
+
+    def _pins_commit(self, base, n, val, oe):
         for i in range(n):
             p, b = (base + i) % NPINS, val >> i & 1
             if oe:
@@ -442,6 +451,7 @@ class Chip:
             # Pin writes: later SMs win. IRQ: clear then set, so set wins.
             self.snap, self.irq_snap, self.irq_set, self.irq_clr = self.read(), self.irq, 0, 0
             for sm in self.sms:
+                sm.commit_pins()  # last cycle's writes
                 sm.tick()
             self.irq = self.irq & ~self.irq_clr | self.irq_set
 
@@ -502,7 +512,7 @@ def demo():
     tx = chip.load(SERIAL_OUT, autopull=True, pull_thresh=8, stuff_mode="ones", stuff_n=6)
     tx.txf += [0xFF, 0xFF]
     chip.oe = 1
-    tr = _trace(chip, tx, 0, 8 * 18)[::8]
+    tr = _trace(chip, tx, 0, 8 * 18)[1::8]  # pads lag the instruction by one cycle
     assert tr[:7] == [1] * 6 + [0], tr
     assert tr[7:14] == [1] * 6 + [0], tr
     chip = Chip()
