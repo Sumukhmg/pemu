@@ -1,0 +1,45 @@
+; Low-speed USB packet transmitter for usb_ls.fab: NRZI, bit stuffing, CRC16 and EOP.
+; 8 SM cycles per bit at clkdiv 5. Config: out_base 20, set_base 13, set_count 2, stuff ones/6,
+; stuff_pad 4, CRC16 poly 0xA001 reflected, crc_tap out.
+; Host words: {PID, sync 0x80} << 16 | n, then the payload LSB first. n = payload bits - 1,
+; or 0 for a handshake (no payload, no CRC). If the payload is a multiple of 32 bits (or
+; empty), append one dummy word.
+; The packet must be in the FIFO before it starts: clear the SM's enable bit, push, set it again.
+.wrap_target
+    pull
+    set pins, 1             ; NRZI state to J, not driving yet
+    out x, 16
+    set y, 15
+    set pins, 2             ; drive J
+head:
+    out pins, 1 [3]         ; sync and PID
+    mov crc, ~null          ; the CRC covers only the payload
+    pull ifempty noblock
+    jmp y-- hmore
+    jmp !x eop
+data:
+    out pins, 1 [3]
+    pull ifempty noblock
+    jmp x-- dmore
+    mov osr, ~crc
+    set y, 15
+tail:
+    out pins, 1 [3]         ; CRC16
+    jmp y-- tmore
+    mov osr, ~status        ; bit 0 = no stuff bit pending
+    out y, 1
+    jmp !y stuffed
+eop:
+    set pins, 3 [15]        ; SE0 for 2 bits
+    set pins, 2 [7]         ; J for 1 bit
+    set pins, 0             ; release
+.wrap
+hmore:
+    jmp head
+dmore:
+    jmp data [1]
+tmore:
+    jmp tail [2]
+stuffed:
+    out pins, 1             ; CRC ended in six 1s: send the stuff bit (then a 1 = no change)
+    jmp eop [1]

@@ -20,7 +20,7 @@ async def test_fabric_lockstep(dut):
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     r = random.Random(SEED)
     dut._log.info(f"SEED={SEED} PROGS={PROGS}")
-    drive = dict(pad_out=24, pad_oe=8, pad_in=13)
+    drive = dict(pad_out=24, pad_oe=8, pad_in=13, strobe=4)
     sels, ones = [set() for _ in range(4)], 0
     for prog in range(PROGS):
         dut.rst_n.value, dut.we.value = 0, 0
@@ -38,7 +38,7 @@ async def test_fabric_lockstep(dut):
                 getattr(dut, k).value = v
             dut.we.value, dut.waddr.value, dut.wdata.value = we, a, w
             await FallingEdge(dut.clk)
-            m.step(vals["pad_out"], vals["pad_in"])  # with the config before this write
+            m.step(vals["pad_out"], vals["pad_in"], vals["strobe"])  # with the config before this write
             if we:
                 w0, w1 = m.cfg[a >> 1]
                 m.cfg[a >> 1] = (w0, w & 0xFFFF) if a & 1 else (w, w1)

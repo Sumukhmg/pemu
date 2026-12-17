@@ -14,8 +14,8 @@ NPINS, IMEM, PAGE, M32 = 24, 64, 32, 0xFFFFFFFF  # jmp reaches its 32-word page
 JMP_COND = ["", "!x", "x--", "!y", "y--", "x!=y", "pin", "tmo"]
 WAIT_SRC = ["pin", "gpio", "irq", "fab"]
 IN_SRC = ["pins", "x", "y", "null", "fab", "crc", "isr", "osr"]
-OUT_DST = ["pins", "x", "y", "null", "pindirs", "pc", "isr", "exec"]
-MOV_DST = ["pins", "x", "y", "t", "exec", "pc", "isr", "osr"]
+OUT_DST = ["pins", "x", "y", "null", "pindirs", "pc", "isr"]
+MOV_DST = ["pins", "x", "y", "t", "crc", "pc", "isr", "osr"]
 MOV_SRC = ["pins", "x", "y", "null", "crc", "status", "isr", "osr"]
 SET_DST = ["pins", "x", "y", "pindirs"]
 
@@ -128,7 +128,7 @@ def pack_cfg(meta, **cfg):
              side_pindirs=False, in_base=0, jmp_pin=0, in_shift_right=True,
              out_shift_right=True, autopush=False, autopull=False, push_thresh=32,
              pull_thresh=32, crc_width=1, crc_poly=0, crc_init=0, crc_reflect=False,
-             crc_tap="off", stuff_mode="off", stuff_n=0)
+             crc_tap="off", stuff_mode="off", stuff_n=0, stuff_pad=0)
     c.update(meta, **cfg)
     tap = CRC_TAP.get(c["crc_tap"], c["crc_tap"])
     stuff = STUFF.get(c["stuff_mode"], c["stuff_mode"])
@@ -140,7 +140,7 @@ def pack_cfg(meta, **cfg):
         | int(c["out_shift_right"]) << 18 | int(c["autopush"]) << 19 | int(c["autopull"]) << 20
         | (c["push_thresh"] & 63) << 21,
         c["crc_width"] | int(c["crc_reflect"]) << 6 | tap << 7 | stuff << 9 | c["stuff_n"] << 11
-        | (c["pull_thresh"] & 63) << 15,
+        | (c["pull_thresh"] & 63) << 15 | c["stuff_pad"] << 21,
         c["crc_poly"],
         c["crc_init"],
     ]
@@ -152,7 +152,8 @@ NCELLS = 16
 ROUTES = {None: 0, "out": 1, "oe": 2, "int": 3}
 # LUT pins 0-1 choose from FAB_A, pins 2-3 from FAB_B. gpioN = what the SMs/host drive,
 # inN = pad inputs, cN = cell outputs.
-FAB_A = [f"gpio{i}" for i in (*range(15), *range(20, 24))] + [f"c{i}" for i in range(13)]
+FAB_A = [f"gpio{i}" for i in (*range(15), *range(20, 24))] + [f"c{i}" for i in range(9)] \
+    + [f"strobe{i}" for i in range(4)]
 FAB_B = [f"c{i}" for i in range(16)] + [f"in{i}" for i in (*range(8), *range(15, 20))] \
     + [f"gpio{i}" for i in range(20, 23)]
 
@@ -162,14 +163,14 @@ def _pins(sigs, expr):
     for p in itertools.permutations(list(sigs) + [None] * (4 - len(sigs))):
         if all(s is None or s in t for s, t in zip(p, (FAB_A, FAB_A, FAB_B, FAB_B))):
             return p
-    raise AssertionError(f"signals cannot share one cell: {expr}  (2 from gpio0-14/20-23/c0-12, "
+    raise AssertionError(f"signals cannot share one cell: {expr}  (2 from gpio0-14/20-23/c0-8/strobe*, "
                          "2 from c0-15/in*/gpio20-22); split it or place cells with @")
 
 
 def fabric(src, defines=None):
     """Compile fabric source to [(cell, word0, word1)]. One line per cell:
          name [@cell] [> out|oe|int] = expression      ; at most 4 distinct signals
-    Operators ~ & ^ | ( ); signals gpioN (driven by SMs), inN (pads), cell names, 0, 1.
+    Operators ~ & ^ | ( ); signals gpioN (driven by SMs), inN (pads), strobeN (SM N did in/out pins), cell names, 0, 1.
     The expression is the cell's value one clock later. `name` in its own expression = hold."""
     cells, used = [], {}
     defs = dict(defines or {})
@@ -224,8 +225,8 @@ class Fabric:
         for c, w0, w1 in cells:
             self.cfg[c] = (w0, w1)
 
-    def step(self, pad_out, pad_in):
-        a = pad_out & 0x7FFF | (pad_out >> 20 & 15) << 15 | (self.q & 0x1FFF) << 19
+    def step(self, pad_out, pad_in, strobe=0):
+        a = pad_out & 0x7FFF | (pad_out >> 20 & 15) << 15 | (self.q & 0x1FF) << 19 | strobe << 28
         b = self.q | pad_in << 16 | (pad_out >> 20 & 7) << 29
         q = 0
         for c, (w0, lut) in enumerate(self.cfg):
@@ -261,7 +262,7 @@ class SM:
                  out_shift_right=True, autopush=False, autopull=False,
                  push_thresh=32, pull_thresh=32, crc_width=0, crc_poly=0,
                  crc_init=0, crc_reflect=False, crc_tap="off",
-                 stuff_mode="off", stuff_n=0)
+                 stuff_mode="off", stuff_n=0, stuff_pad=0)
         c.update(meta, **cfg)
         self.c = c
         self.pc = self.x = self.y = self.isr = self.isr_cnt = self.t = 0
@@ -271,6 +272,7 @@ class SM:
         self.waiting = self.t_active = self.tmo = False
         self.crc = c["crc_init"]
         self.run_bit, self.run_len = 0, 0
+        self.stb = self.strobe = False  # in/out pins executed; to the fabric, aligned with the pads
         self.pend = []       # pin writes issued this cycle, on the pads one cycle later
         self.ev = Counter()  # coverage events, for tests
 
@@ -279,6 +281,7 @@ class SM:
         self.pend.append((base, n, val, oe))
 
     def commit_pins(self):
+        self.strobe, self.stb = self.stb, False
         for base, n, val, oe in self.pend:
             self._pins_commit(base, n, val, oe)
         self.pend = []
@@ -341,7 +344,7 @@ class SM:
     def _read_src(self, s):
         return {"pins": lambda: self._pins_read(self.c["in_base"], 32), "x": lambda: self.x,
                 "y": lambda: self.y, "null": lambda: 0, "fab": lambda: self.chip.fab_snap, "crc": lambda: self.crc,
-                "status": lambda: len(self.rxf) << 4 | len(self.txf),
+                "status": lambda: self.isr_cnt << 8 | len(self.rxf) << 4 | len(self.txf) << 1 | self._stuff_due(),
                 "isr": lambda: self.isr, "osr": lambda: self.osr}[s]()
 
     # --- one system clock
@@ -364,7 +367,7 @@ class SM:
         if done is False:
             return
         if done is True:  # re-execute same instruction (stuff bit) after delay
-            self.delay = delay
+            self.delay = delay + self.c["stuff_pad"] & 31
             return
         if done is None:
             self._advance()
@@ -415,6 +418,7 @@ class SM:
         if autopush and len(self.rxf) >= 4:
             return False  # PIO semantics: stall rather than lose data
         data = self._read_src(src)
+        self.stb |= src == "pins"
         if src == "pins" and n == 1:
             if self._stuff_due():  # destuff: drop this bit
                 self._run_track(data & 1)
@@ -435,6 +439,7 @@ class SM:
         dst, n = OUT_DST[a >> 5], (a & 31) or 32
         if dst == "pins" and n == 1 and self._stuff_due():
             b = 1 - self.run_bit
+            self.stb = True
             self._pins_write(self.c["out_base"], 1, b)
             self._run_track(b)
             self.ev["stuff"] += 1
@@ -446,6 +451,7 @@ class SM:
             self.ev["autopull"] += 1
         data = self._shift_out(n)
         if dst == "pins":
+            self.stb = True
             self._pins_write(self.c["out_base"], min(n, self.c["out_count"]), data)
             if n == 1:
                 self._run_track(data)
@@ -460,8 +466,6 @@ class SM:
             self.isr, self.isr_cnt = data, n
         elif dst == "pc":
             return data % IMEM
-        elif dst == "exec":
-            raise NotImplementedError("out exec")
         return None
 
     def _op4(self, a):  # push / pull
@@ -503,8 +507,8 @@ class SM:
             self.isr, self.isr_cnt = v, 0
         elif dst == "osr":
             self.osr, self.osr_cnt = v, 0
-        else:
-            raise NotImplementedError("mov exec")
+        elif dst == "crc":
+            self.crc = v & mask(self.c["crc_width"])
         return None
 
     def _op6(self, a):  # irq

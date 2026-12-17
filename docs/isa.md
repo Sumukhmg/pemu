@@ -57,9 +57,10 @@ cycle; at 0 the WAIT releases and sets the `tmo` flag. One-instruction timeouts 
 I2C clock stretching, USB EOP detection and UART break detection need.
 
 **in src**: `pins, x, y, null, fab, crc, isr, osr`.
-**out dst**: `pins, x, y, null, pindirs, pc, isr, exec`.
-**mov dst**: `pins, x, y, t, exec, pc, isr, osr`; **op**: `none, invert, bitrev`;
+**out dst**: `pins, x, y, null, pindirs, pc, isr` (7 reserved).
+**mov dst**: `pins, x, y, t, crc, pc, isr, osr`; **op**: `none, invert, bitrev`;
 **src**: `pins, x, y, null, crc, status, isr, osr`.
+**status** = `{ISR bit count[13:8], RX level[6:4], TX level[3:1], stuff bit pending[0]}`.
 **set dst**: `pins, x, y, pindirs` (others reserved).
 
 Programs written for RP2040 PIO port with mechanical changes (`!osre` → autopull,
@@ -74,7 +75,7 @@ Programs written for RP2040 PIO port with mechanical changes (`!osre` → autopu
 | SHIFTCTRL | in_shift_right, out_shift_right, autopush, autopull, push_thresh, pull_thresh |
 | EXECCTRL | wrap_bottom, wrap_top |
 | CRCCFG | width (1–32), poly, init, reflect, tap (off / out-pin / in-pin) |
-| STUFFCFG | mode (off / ones / any), run length N (1–15) |
+| STUFFCFG | mode (off / ones / any), run length N (1–15), pad (0–7 extra cycles in a stuffed slot) |
 
 Chip-level host registers also set each pad's initial value and direction (loaded at
 reset), e.g. UART TX idling high.
@@ -88,6 +89,7 @@ reset), e.g. UART TX idling high.
 | `spi_cpha0.pasm` / `spi_cpha1.pasm` | 8 | controller; CPOL via `.define IDLE/LEAD` → all 4 modes |
 | `i2c.pasm` | 21 | controller, open drain, START/repeated START/STOP, ACK/NACK, clock stretching; `Q` sets the speed |
 | `manchester_tx.pasm` + `manchester.fab` | 2 + 2 cells | 10 Mbit/s differential Manchester (the 10BASE-T line rate) |
+| `usb_ls_tx.pasm`, `usb_ls_rx.pasm` + `usb_ls.fab` | 28, 28 + 10 cells | low-speed USB packets: NRZI, stuffing, CRC16, EOP, clock recovery at ±1.5 % |
 | `filter.fab` | 3 cells | 3-sample majority filter in front of any receiver |
 
 `.define NAME value` in a program can be overridden at assembly time
@@ -97,12 +99,14 @@ reset), e.g. UART TX idling high.
 
 - **CRC/LFSR snoop** (in reflected mode the host writes the polynomial bit-reversed): with `tap = out`, every data bit an `out pins` drives (stuff bits
   excluded) is clocked into the LFSR; with `tap = in`, every bit `in pins` keeps (after
-  destuffing). Read with `mov x, crc` / `in crc, n`; reloaded with CRCCFG.init when the
-  SM is enabled or by `irq clear` on a reserved flag (TBD).
+  destuffing). Read with `mov x, crc` / `in crc, n`; loaded with CRCCFG.init when the
+  SM restarts, or at any time with `mov crc, src` (e.g. `mov crc, ~null` after the packet ID).
   Covers USB CRC5/CRC16, Ethernet CRC32, CAN CRC15, SMBus PEC, PRBS generation.
 - **Bit stuffing**: `mode = ones, N = 6` is USB; `mode = any, N = 5` is CAN. On
   `out pins, 1`, after N equal data bits the SM drives one complement bit and stalls one
   slot; on `in pins, 1` the bit after a run of N is dropped (not shifted).
+  A stuffed slot repeats only the `out`, not the rest of a loop, so `pad` adds the loop's other
+  cycles to it. `status` bit 0 tells whether a stuff bit is still due at the end of a packet.
 - **Input filter**: three fabric cells (`fw/filter.fab`), so no dedicated hardware.
 
 ## Pin fabric
@@ -120,7 +124,8 @@ tx_p @9 > out = ~(gpio20 ^ gpio21)               ; Manchester, from fw/mancheste
 ```
 
 Signals: `gpioN` is the value the SMs or host drive on GPIO N, `inN` a pad input, plus other
-cells by name. A cell that uses its own name holds state.
+cells by name. `strobeN` pulses for one clock each time SM N executes `in pins` or `out pins`
+(stuff bits included), aligned with the new pad value: a bit clock for line coders. A cell that uses its own name holds state.
 
 | route | cell c drives |
 |---|---|
@@ -129,8 +134,8 @@ cells by name. A cell that uses its own name holds state.
 | `oe` | the output enable of GPIO c mod 8 |
 | `int` | the value of internal GPIO 20 + c mod 4, so `in pins`, `jmp pin`, CRC and destuffing see it |
 
-Cells routed to the same target are ORed. LUT pins 0–1 select from GPIO 0–14, 20–23 and cells
-0–12; pins 2–3 from cells 0–15, the pad inputs and GPIO 20–22 (half the multiplexer area of a
+Cells routed to the same target are ORed. LUT pins 0–1 select from GPIO 0–14, 20–23, cells
+0–8 and the strobes; pins 2–3 from cells 0–15, the pad inputs and GPIO 20–22 (half the multiplexer area of a
 full crossbar). The compiler assigns the pins and reports an error if an expression does not fit.
 
 ## Pins

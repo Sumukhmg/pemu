@@ -19,7 +19,7 @@ DEFAULTS = dict(
     clkdiv=1, out_base=0, out_count=1, set_base=0, set_count=1, side_base=0, side_set=0,
     side_pindirs=0, in_base=0, jmp_pin=0, in_shift_right=1, out_shift_right=1, autopush=0,
     autopull=0, push_thresh=32, pull_thresh=32, wrap_bottom=0, wrap_top=63, crc_width=1,
-    crc_poly=0, crc_init=0, crc_reflect=0, crc_tap=0, stuff_mode=0, stuff_n=0,
+    crc_poly=0, crc_init=0, crc_reflect=0, crc_tap=0, stuff_mode=0, stuff_n=0, stuff_pad=0,
     out_init=0, oe_init=0,
 )
 

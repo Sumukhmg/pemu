@@ -30,12 +30,12 @@ def rand_instr(r):
     n = 1 if r.random() < 0.5 else r.randrange(32)  # 1-bit shifts drive CRC/stuffing
     if op == 2:
         arg = r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 7]) << 5 | n
-    elif op == 3:  # out: no exec yet
+    elif op == 3:  # out: dst 7 is reserved
         arg = r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6]) << 5 | n
     elif op == 4:
         arg = r.randrange(8) << 5
-    elif op == 5:  # mov: no exec yet
-        arg = r.choice([0, 1, 2, 3, 5, 6, 7]) << 5 | r.randrange(4) << 3 | r.randrange(8)
+    elif op == 5:
+        arg = r.randrange(8) << 5 | r.randrange(4) << 3 | r.randrange(8)
     elif op == 6:  # irq: `wait` flag rarely, it blocks until someone clears it
         arg = r.getrandbits(1) << 6 | (r.random() < 0.15) << 5 | r.randrange(8)
     elif op == 7:
@@ -76,7 +76,7 @@ def rand_cfg(r):
         wrap_bottom=wb, wrap_top=r.choice([63, r.randrange(64)]),
         crc_width=w, crc_poly=r.getrandbits(w), crc_init=r.getrandbits(w),
         crc_reflect=r.getrandbits(1), crc_tap=r.randrange(3),
-        stuff_mode=r.randrange(3), stuff_n=r.choice([1, 2, 3, 5, 6, r.randint(1, 15)]),
+        stuff_mode=r.randrange(3), stuff_n=r.choice([1, 2, 3, 5, 6, r.randint(1, 15)]), stuff_pad=r.choice([0, 0, 1, r.randrange(8)]),
     )
 
 
@@ -103,7 +103,7 @@ def compare(dut, chip, sm, ctx):
         a, b = int(v), int(getattr(sm, k))
         assert a == b, f"{ctx}: {k} rtl={a:#x} iss={b:#x}"
     for k, b in (("out", chip.out), ("oe", chip.oe), ("irq", chip.irq),
-                 ("tx_level", len(sm.txf)), ("rx_level", len(sm.rxf))):
+                 ("strobe", sm.strobe), ("tx_level", len(sm.txf)), ("rx_level", len(sm.rxf))):
         a = int(getattr(dut, k).value)
         assert a == b, f"{ctx}: {k} rtl={a:#x} iss={b:#x}"
 

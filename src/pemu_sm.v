@@ -31,10 +31,12 @@ module pemu_sm (
     input  wire [1:0]  crc_tap,                   // 0 off, 1 out pins, 2 in pins
     input  wire [1:0]  stuff_mode,                // 0 off, 1 ones, 2 any
     input  wire [3:0]  stuff_n,
+    input  wire [2:0]  stuff_pad,                 // extra SM cycles in a stuffed slot (loop overhead)
     // pins (pin_in = pad values registered at cycle start)
     input  wire [23:0] pin_in,
     output reg  [23:0] out_wmask, out_wdata, oe_wmask, oe_wdata,
     input  wire [15:0] fab,                       // pin fabric cell outputs
+    output reg         strobe,                    // one clock per `out pins` / `in pins`, aligned with the pads
     // shared IRQ flags
     input  wire [7:0]  irq_in,
     output reg  [7:0]  irq_set, irq_clr,
@@ -147,7 +149,7 @@ module pemu_sm (
       3'd1: mov_src = x;
       3'd2: mov_src = y;
       3'd4: mov_src = crc;
-      3'd5: mov_src = {25'd0, rx_lvl, 1'b0, tx_lvl};
+      3'd5: mov_src = {18'd0, isr_cnt, 1'b0, rx_lvl, tx_lvl, stuff_due};
       3'd6: mov_src = isr;
       3'd7: mov_src = osr;
       default: mov_src = 0;
@@ -202,7 +204,7 @@ module pemu_sm (
   reg        pw_en, pw_oe;
   reg [4:0]  pw_base, pw_cnt;
   reg [23:0] pw_val;
-  reg        met, t_act, jtake, b;
+  reg        met, t_act, jtake, b, stb;
   reg [4:0]  wcnt;
   reg [31:0] mov_v;
 
@@ -213,7 +215,7 @@ module pemu_sm (
     n_t_active = t_active; n_tmo = tmo; n_run_bit = run_bit; n_run_len = run_len;
     tx_pop = 0; rx_push = 0; rx_push_data = isr; irq_set = 0; irq_clr = 0;
     pw_en = 0; pw_oe = 0; pw_base = out_base; pw_cnt = 0; pw_val = 0;
-    res = ADV; target = 0; met = 0; t_act = 0; jtake = 0; b = 0; wcnt = 0; mov_v = 0;
+    res = ADV; target = 0; met = 0; t_act = 0; jtake = 0; b = 0; stb = 0; wcnt = 0; mov_v = 0;
 
     if (en && tick && delay != 0) n_delay = delay - 5'd1;
 
@@ -252,6 +254,7 @@ module pemu_sm (
         end
 
         3'd2: begin  // in
+          stb = arg[7:5] == 0 && !(ap && rx_lvl == 4);
           if (ap && rx_lvl == 4) res = STALL;
           else if (arg[7:5] == 0 && n == 1 && stuff_due) {n_run_bit, n_run_len} = run_next(in_src[0], run_bit, run_len);
           else begin
@@ -270,7 +273,7 @@ module pemu_sm (
         3'd3: begin  // out
           if (arg[7:5] == 0 && n == 1 && stuff_due) begin
             b = ~run_bit;
-            pw_en = 1; pw_cnt = 1; pw_val = {23'd0, b};
+            stb = 1; pw_en = 1; pw_cnt = 1; pw_val = {23'd0, b};
             {n_run_bit, n_run_len} = run_next(b, run_bit, run_len);
             res = REEXEC;
           end else if (need_pull && tx_lvl == 0) res = STALL;
@@ -280,7 +283,7 @@ module pemu_sm (
             wcnt = n < {1'b0, out_count} ? n[4:0] : out_count;
             case (arg[7:5])
               3'd0: begin
-                pw_en = 1; pw_cnt = wcnt; pw_val = out_data[23:0];
+                stb = 1; pw_en = 1; pw_cnt = wcnt; pw_val = out_data[23:0];
                 if (n == 1) begin
                   {n_run_bit, n_run_len} = run_next(out_data[0], run_bit, run_len);
                   if (crc_tap == 1) n_crc = crc_next;
@@ -293,7 +296,7 @@ module pemu_sm (
               end
               3'd5: begin res = JUMP; target = out_data[5:0]; end
               3'd6: begin n_isr = out_data; n_isr_cnt = n; end
-              default: ;  // null, exec (W3)
+              default: ;  // null
             endcase
           end
         end
@@ -326,10 +329,11 @@ module pemu_sm (
             3'd1: n_x = mov_v;
             3'd2: n_y = mov_v;
             3'd3: n_t = mov_v[15:0];
+            3'd4: n_crc = mov_v & crc_mask;
             3'd5: begin res = JUMP; target = mov_v[5:0]; end
             3'd6: begin n_isr = mov_v; n_isr_cnt = 0; end
             3'd7: begin n_osr = mov_v; n_osr_cnt = 0; end
-            default: ;  // exec (W3)
+            default: ;
           endcase
         end
 
@@ -360,7 +364,7 @@ module pemu_sm (
       case (res)
         ADV:    begin n_pc = next_pc; n_delay = dly; end
         JUMP:   begin n_pc = target;  n_delay = dly; end
-        REEXEC: n_delay = dly;
+        REEXEC: n_delay = dly + {2'd0, stuff_pad};
         default: ;
       endcase
     end
@@ -368,13 +372,15 @@ module pemu_sm (
 
   // Pin write requests are registered here, so SRAM access + decode + shift and rotate +
   // four-way pad merge are separate cycles. Every pin write lands one cycle later.
-  reg        side_en_q, pw_en_q, pw_oe_q;
+  reg        side_en_q, pw_en_q, pw_oe_q, stb_q;
   reg [1:0]  sval_q;
   reg [4:0]  pw_base_q, pw_cnt_q;
   reg [23:0] pw_val_q;
   always @(posedge clk) begin
     side_en_q <= rst_n && issue && side_set != 0;
     pw_en_q   <= rst_n && pw_en;
+    stb_q     <= rst_n && stb;
+    strobe    <= rst_n && stb_q;
     sval_q <= sval[1:0]; pw_oe_q <= pw_oe; pw_base_q <= pw_base; pw_cnt_q <= pw_cnt; pw_val_q <= pw_val;
   end
 

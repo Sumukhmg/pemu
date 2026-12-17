@@ -7,7 +7,7 @@
  *
  * LUT pins are interchangeable, so each pair sees only half of the sources (half the muxes):
  *   pins 0, 1:  0-14 GPIO 0-14 as written by the SMs/host   15-18 GPIO 20-23 likewise
- *               19-31 cells 0-12
+ *               19-27 cells 0-8   28-31 strobe of SM 0-3 (one clock per `in pins` / `out pins`)
  *   pins 2, 3:  0-15 cells 0-15   16-23 uio inputs   24-28 ui inputs   29-31 GPIO 20-22 as written
  * Route of cell c: 0 none   1 value of GPIO c   2 OE of GPIO c%8   3 value of GPIO 20 + c%4
  * If several cells are routed to one target they are ORed.
@@ -23,6 +23,7 @@ module pemu_fab (
     input  wire [23:0] pad_out,
     input  wire [7:0]  pad_oe,
     input  wire [12:0] pad_in,   // synchronized {ui[4:0], uio[7:0]}
+    input  wire [3:0]  strobe,
     output reg  [15:0] q,
     output reg  [23:0] gpio_out, // pad_out / pad_oe after the routed cells
     output reg  [7:0]  gpio_oe
@@ -30,7 +31,7 @@ module pemu_fab (
   reg [15:0] lut [0:15];
   reg [19:0] sel [0:15];
   reg [1:0]  route [0:15];
-  wire [31:0] src_a = {q[12:0], pad_out[23:20], pad_out[14:0]};
+  wire [31:0] src_a = {strobe, q[8:0], pad_out[23:20], pad_out[14:0]};
   wire [31:0] src_b = {pad_out[22:20], pad_in, q};
   wire _unused = &{pad_out[19:15], 1'b0};  // input-only GPIOs
 

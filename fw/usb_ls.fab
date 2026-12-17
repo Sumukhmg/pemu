@@ -1,0 +1,14 @@
+; Low-speed USB line interface (1.5 Mbit/s). D- = GPIO 0 (uio[0]), D+ = GPIO 1 (uio[1]).
+; Idle (J) is D- high. SM 0 transmits, SM 1 receives (strobe0 / strobe1).
+; TX controls: GPIO 20 data bit, GPIO 13 SE0, GPIO 14 output enable.
+nrzi @2 = gpio13 | (nrzi ^ (strobe0 & ~gpio20))   ; 1 = J; a 0 bit toggles; SE0 resets to J
+dm   @0 > out = nrzi & ~gpio13
+dp   @1 > out = ~nrzi & ~gpio13
+oe_m @8 > oe  = gpio14
+oe_p @9 > oe  = gpio14
+; RX: GPIO 21 = NRZI-decoded bit, GPIO 22 = SE0, cell 4 = one-clock pulse on every D- edge
+d1   @3 = in0
+edge @4 = in0 ^ d1
+prev @7 = strobe1 & in0 | ~strobe1 & prev         ; level at the last sampled bit
+bit  @5 > int = ~(in0 ^ prev)
+se0  @6 > int = ~in0 & ~in1

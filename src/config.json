@@ -37,7 +37,7 @@
   "//": "Routed slack came out 0.6 ns worse than the post-GRT estimate (+0.13 -> -0.50 ns, slow corner), so aim for 1 ns.",
   "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 1.0,
-  "DRT_ANTENNA_REPAIR_ITERS": 10,
+  "DRT_ANTENNA_REPAIR_ITERS": 5,
   "DRT_ANTENNA_REPAIR_MARGIN": 20,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",

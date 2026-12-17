@@ -49,12 +49,13 @@ module tt_um_sumukhmg_pemu (
 
   // pin fabric: cells may replace what the SMs drive on a pad
   wire [15:0] fab;
+  wire [3:0]  strobe;
   wire [23:0] gpio_out;
   wire [7:0]  gpio_oe;
   pemu_fab fabric (
       .clk(clk), .rst_n(rst_n), .we(wr_en && addr >= 7'h30 && addr < 7'h50),
       .waddr({~addr[4], addr[3:0]}), .wdata(wdata[21:0]),
-      .pad_out(pad_out), .pad_oe(pad_oe[7:0]), .pad_in(in_s2),
+      .pad_out(pad_out), .pad_oe(pad_oe[7:0]), .pad_in(in_s2), .strobe(strobe),
       .q(fab), .gpio_out(gpio_out), .gpio_oe(gpio_oe)
   );
   wire [23:0] pin_in = {gpio_out[23:20], in_s2[12:8], gpio_out[14:8], in_s2[7:0]};
@@ -82,9 +83,9 @@ module tt_um_sumukhmg_pemu (
           .in_shift_right(c2[17]), .out_shift_right(c2[18]), .autopush(c2[19]), .autopull(c2[20]),
           .push_thresh(c2[26:21]),
           .crc_width(c3[5:0]), .crc_reflect(c3[6]), .crc_tap(c3[8:7]), .stuff_mode(c3[10:9]),
-          .stuff_n(c3[14:11]), .pull_thresh(c3[20:15]),
+          .stuff_n(c3[14:11]), .stuff_pad(c3[23:21]), .pull_thresh(c3[20:15]),
           .crc_poly(c4), .crc_init(c5),
-          .pin_in(pin_in), .fab(fab), .out_wmask(owm[i]), .out_wdata(owd[i]), .oe_wmask(ewm[i]), .oe_wdata(ewd[i]),
+          .pin_in(pin_in), .fab(fab), .strobe(strobe[i]), .out_wmask(owm[i]), .out_wdata(owd[i]), .oe_wmask(ewm[i]), .oe_wdata(ewd[i]),
           .irq_in(irq), .irq_set(iset[i]), .irq_clr(iclr[i]),
           .tx_push(wr_en && addr == 7'h08 + i), .tx_data(wdata), .tx_level(txl[i]),
           .rx_pop(rd_en && addr == 7'h0C + i), .rx_data(rxd[i]), .rx_level(rxl[i])
