@@ -46,7 +46,18 @@ module tt_um_sumukhmg_pemu (
     in_s1 <= {ui_in[4:0], uio_in};
     in_s2 <= in_s1;
   end
-  wire [23:0] pin_in = {pad_out[23:20], in_s2[12:8], pad_out[14:8], in_s2[7:0]};
+
+  // pin fabric: cells may replace what the SMs drive on a pad
+  wire [15:0] fab;
+  wire [23:0] gpio_out;
+  wire [7:0]  gpio_oe;
+  pemu_fab fabric (
+      .clk(clk), .rst_n(rst_n), .we(wr_en && addr >= 7'h30 && addr < 7'h50),
+      .waddr({~addr[4], addr[3:0]}), .wdata(wdata[21:0]),
+      .pad_out(pad_out), .pad_oe(pad_oe[7:0]), .pad_in(in_s2),
+      .q(fab), .gpio_out(gpio_out), .gpio_oe(gpio_oe)
+  );
+  wire [23:0] pin_in = {gpio_out[23:20], in_s2[12:8], gpio_out[14:8], in_s2[7:0]};
 
   // ------------------------------------------------------------ state machines
   wire [23:0] owm [0:3], owd [0:3], ewm [0:3], ewd [0:3];
@@ -73,7 +84,7 @@ module tt_um_sumukhmg_pemu (
           .crc_width(c3[5:0]), .crc_reflect(c3[6]), .crc_tap(c3[8:7]), .stuff_mode(c3[10:9]),
           .stuff_n(c3[14:11]), .pull_thresh(c3[20:15]),
           .crc_poly(c4), .crc_init(c5),
-          .pin_in(pin_in), .out_wmask(owm[i]), .out_wdata(owd[i]), .oe_wmask(ewm[i]), .oe_wdata(ewd[i]),
+          .pin_in(pin_in), .fab(fab), .out_wmask(owm[i]), .out_wdata(owd[i]), .oe_wmask(ewm[i]), .oe_wdata(ewd[i]),
           .irq_in(irq), .irq_set(iset[i]), .irq_clr(iclr[i]),
           .tx_push(wr_en && addr == 7'h08 + i), .tx_data(wdata), .tx_level(txl[i]),
           .rx_pop(rd_en && addr == 7'h0C + i), .rx_data(rxd[i]), .rx_level(rxl[i])
@@ -127,6 +138,7 @@ module tt_um_sumukhmg_pemu (
       7'h03: rdata = {8'd0, pad_out};
       7'h04: rdata = {8'd0, pad_oe};
       7'h05: rdata = {8'd0, pin_in};
+      7'h06: rdata = {16'd0, fab};
       7'h07: rdata = ID;
       7'h0C: rdata = rxd[0];
       7'h0D: rdata = rxd[1];
@@ -136,9 +148,9 @@ module tt_um_sumukhmg_pemu (
     endcase
   end
 
-  assign uio_out = pad_out[7:0];
-  assign uio_oe  = pad_oe[7:0];
-  assign uo_out  = {miso, pad_out[14:8]};
+  assign uio_out = gpio_out[7:0];
+  assign uio_oe  = gpio_oe;
+  assign uo_out  = {miso, gpio_out[14:8]};
 
   wire _unused = &{ena, 1'b0};
 endmodule

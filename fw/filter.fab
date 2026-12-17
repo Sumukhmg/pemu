@@ -1,0 +1,4 @@
+; 3-sample majority filter: GPIO 15 (ui[0]) -> internal GPIO 22. Removes 1-clock glitches.
+d1 = in15
+d2 = d1
+rx @2 > int = in15 & d1 | in15 & d2 | d1 & d2

@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v pemu_host.v pemu_sm.v
+PROJECT_SOURCES = project.v pemu_host.v pemu_sm.v pemu_fab.v
 
 ifneq ($(GATES),yes)
 
@@ -55,14 +55,23 @@ VERILOG_SOURCES = $(SRC_DIR)/pemu_sm.v $(SRAM_MODEL) $(PWD)/sm_tb.v  # replaces 
 SIM_BUILD = sim_build/sm
 endif
 
+# Pin fabric lockstep vs its model:  make fab
+ifeq ($(TOPLEVEL),pemu_fab)
+VERILOG_SOURCES = $(SRC_DIR)/pemu_fab.v
+SIM_BUILD = sim_build/fab
+endif
+
 .DEFAULT_GOAL := sim
-.PHONY: sm fw
+.PHONY: sm fw fab
 sm:
 	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_sm sim
 
 # Firmware (fw/*.pasm) on the SM RTL against UART/SPI/I2C peers
 fw:
 	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_fw sim
+
+fab:
+	$(MAKE) TOPLEVEL=pemu_fab COCOTB_TEST_MODULES=test_fab sim
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

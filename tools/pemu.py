@@ -4,6 +4,7 @@
 Usage:  python3 tools/pemu.py            # run self-check
         python3 tools/pemu.py prog.pasm  # assemble, print hex words
 """
+import itertools
 import re
 import sys
 from collections import Counter
@@ -113,6 +114,7 @@ def _encode(line, labels, nside, here=0):
 # Shared by the cocotb tests and the board host code. See docs/isa.md "Host interface".
 
 REG_CTRL, REG_STATUS, REG_IRQ, REG_PAD_OUT, REG_PAD_OE, REG_PAD_IN, REG_ID = 0, 1, 2, 3, 4, 5, 7
+REG_FAB, REG_FAB_CELL = 6, 0x30        # cell outputs; cell c config at 0x30 + 2*c (+1 = LUT)
 REG_TXF, REG_RXF = 0x08, 0x0C          # + sm
 REG_SM, REG_SM_IMEM = 0x10, 6          # SM config at 0x10 + 8*sm + k (k = 0..5), IMEM at k = 6
 ID = 0x50454D55
@@ -142,6 +144,111 @@ def pack_cfg(meta, **cfg):
         c["crc_poly"],
         c["crc_init"],
     ]
+
+
+# ---------------------------------------------------------------- pin fabric
+
+NCELLS = 16
+ROUTES = {None: 0, "out": 1, "oe": 2, "int": 3}
+# LUT pins 0-1 choose from FAB_A, pins 2-3 from FAB_B. gpioN = what the SMs/host drive,
+# inN = pad inputs, cN = cell outputs.
+FAB_A = [f"gpio{i}" for i in (*range(15), *range(20, 24))] + [f"c{i}" for i in range(13)]
+FAB_B = [f"c{i}" for i in range(16)] + [f"in{i}" for i in (*range(8), *range(15, 20))] \
+    + [f"gpio{i}" for i in range(20, 23)]
+
+
+def _pins(sigs, expr):
+    """Place up to 4 signals on LUT pins; unused pins select source 0 and are don't-care."""
+    for p in itertools.permutations(list(sigs) + [None] * (4 - len(sigs))):
+        if all(s is None or s in t for s, t in zip(p, (FAB_A, FAB_A, FAB_B, FAB_B))):
+            return p
+    raise AssertionError(f"signals cannot share one cell: {expr}  (2 from gpio0-14/20-23/c0-12, "
+                         "2 from c0-15/in*/gpio20-22); split it or place cells with @")
+
+
+def fabric(src, defines=None):
+    """Compile fabric source to [(cell, word0, word1)]. One line per cell:
+         name [@cell] [> out|oe|int] = expression      ; at most 4 distinct signals
+    Operators ~ & ^ | ( ); signals gpioN (driven by SMs), inN (pads), cell names, 0, 1.
+    The expression is the cell's value one clock later. `name` in its own expression = hold."""
+    cells, used = [], {}
+    defs = dict(defines or {})
+    for raw in src.splitlines():
+        line = raw.split(";")[0].strip()
+        if not line:
+            continue
+        if line.startswith(".define"):
+            _, k, v = line.split()
+            defs.setdefault(k, v)
+            continue
+        m = re.fullmatch(r"(\w+)\s*(?:@(\d+))?\s*(?:>\s*(out|oe|int))?\s*=\s*(.+)", line)
+        assert m, f"fabric syntax: {line}"
+        name, at, route, expr = m.groups()
+        assert re.fullmatch(r"[\w\s~&^|()]+", expr), f"fabric expression: {expr}"
+        assert name not in used and name not in FAB_A + FAB_B, f"name already taken: {name}"
+        assert at or not route, f"a routed cell needs a fixed place (@cell): {line}"
+        assert not (route == "out" and int(at) == 15), "GPIO 15 is input only"
+        used[name] = None if at is None else int(at)
+        cells.append((name, route, expr))
+    fixed = [c for c in used.values() if c is not None]
+    assert len(set(fixed)) == len(fixed) and all(c < NCELLS for c in fixed), "bad or duplicate @cell"
+    free = [c for c in range(NCELLS) if c not in fixed]
+    assert len(cells) <= NCELLS, f"{len(cells)} cells > {NCELLS}"
+    for k, c in used.items():
+        if c is None:
+            used[k] = free.pop(0)
+    out = []
+    for name, route, expr in cells:
+        for k, v in defs.items():
+            expr = re.sub(rf"\b{k}\b", str(v), expr)
+        for k, c in used.items():
+            expr = re.sub(rf"\b{k}\b", f"c{c}", expr)
+        sigs = sorted(set(re.findall(r"[A-Za-z_]\w*", expr)))
+        assert all(s in FAB_A + FAB_B for s in sigs), f"unknown signal in: {expr}"
+        assert len(sigs) <= 4, f"more than 4 signals in: {expr}"
+        pins = _pins(sigs, expr)
+        lut = 0
+        for i in range(16):
+            env = {s: i >> k & 1 for k, s in enumerate(pins) if s}
+            lut |= (eval(expr, {"__builtins__": {}}, env) & 1) << i
+        sels = [t.index(s) if s else 0 for s, t in zip(pins, (FAB_A, FAB_A, FAB_B, FAB_B))]
+        out.append((used[name], ROUTES[route] << 20 | sum(s << 5 * k for k, s in enumerate(sels)), lut))
+    return out
+
+
+class Fabric:
+    """Golden model of src/pemu_fab.v."""
+
+    def __init__(self, cells=()):
+        self.q, self.cfg = 0, [(0, 0)] * NCELLS
+        for c, w0, w1 in cells:
+            self.cfg[c] = (w0, w1)
+
+    def step(self, pad_out, pad_in):
+        a = pad_out & 0x7FFF | (pad_out >> 20 & 15) << 15 | (self.q & 0x1FFF) << 19
+        b = self.q | pad_in << 16 | (pad_out >> 20 & 7) << 29
+        q = 0
+        for c, (w0, lut) in enumerate(self.cfg):
+            idx = sum(((a if k < 2 else b) >> (w0 >> 5 * k & 31) & 1) << k for k in range(4))
+            q |= (lut >> idx & 1) << c
+        self.q = q
+
+    def pads(self, pad_out, pad_oe):
+        """(gpio_out, gpio_oe) after the routed cells; several cells on one target are ORed."""
+        o, e = {}, {}
+        for c, (w0, _) in enumerate(self.cfg):
+            r, v = w0 >> 20, self.q >> c & 1
+            if r == 1 and c != 15:
+                o[c] = v
+            elif r == 2:
+                e[c % 8] = e.get(c % 8, 0) | v
+            elif r == 3:
+                o[20 + c % 4] = o.get(20 + c % 4, 0) | v
+        for p, v in o.items():
+            pad_out = pad_out & ~(1 << p) | v << p
+        for p, v in e.items():
+            pad_oe = pad_oe & ~(1 << p) | v << p
+        return pad_out, pad_oe
 
 
 # ---------------------------------------------------------------- ISS
@@ -233,7 +340,7 @@ class SM:
 
     def _read_src(self, s):
         return {"pins": lambda: self._pins_read(self.c["in_base"], 32), "x": lambda: self.x,
-                "y": lambda: self.y, "null": lambda: 0, "crc": lambda: self.crc,
+                "y": lambda: self.y, "null": lambda: 0, "fab": lambda: self.chip.fab_snap, "crc": lambda: self.crc,
                 "status": lambda: len(self.rxf) << 4 | len(self.txf),
                 "isr": lambda: self.isr, "osr": lambda: self.osr}[s]()
 
@@ -291,7 +398,7 @@ class SM:
             if met and pol:
                 self.chip.irq_clr |= 1 << (idx & 7)
         else:
-            raise NotImplementedError("fabric")  # ponytail: fabric model lands in W3
+            met = self.chip.fab_snap >> (idx & 15) & 1 == pol
         if not met and self.t_active:
             self.t -= 1
             if self.t == 0:
@@ -307,8 +414,6 @@ class SM:
         autopush = self.c["autopush"] and self.isr_cnt + n >= self.c["push_thresh"]
         if autopush and len(self.rxf) >= 4:
             return False  # PIO semantics: stall rather than lose data
-        if src == "fab":
-            raise NotImplementedError("fabric")
         data = self._read_src(src)
         if src == "pins" and n == 1:
             if self._stuff_due():  # destuff: drop this bit
@@ -431,7 +536,7 @@ class SM:
 
 class Chip:
     def __init__(self):
-        self.out = self.oe = self.irq = self.ext = 0
+        self.out = self.oe = self.irq = self.ext = self.fab = 0
         self.snap = self.irq_snap = self.irq_set = self.irq_clr = 0
         self.sms = []
 
@@ -450,6 +555,7 @@ class Chip:
             # SMs see pins/IRQs as registered at the start of the cycle (like RTL flops).
             # Pin writes: later SMs win. IRQ: clear then set, so set wins.
             self.snap, self.irq_snap, self.irq_set, self.irq_clr = self.read(), self.irq, 0, 0
+            self.fab_snap = self.fab
             for sm in self.sms:
                 sm.commit_pins()  # last cycle's writes
                 sm.tick()
@@ -521,6 +627,13 @@ def demo():
         chip.ext = b
         chip.step(8)
     assert rx.rxf[0] >> 16 == 0xFFFF, hex(rx.rxf[0])
+    # fabric: toggle flop with hold, and a routed XOR
+    f = Fabric(fabric("tog = tog ^ in3\nx @1 > int = gpio0 ^ tog"))
+    seen = []
+    for i in range(6):
+        f.step(pad_out=1, pad_in=(i in (1, 3)) << 3)
+        seen.append((f.q & 1, f.pads(0, 0)[0] >> 21 & 1))
+    assert seen == [(0, 1), (1, 1), (1, 0), (0, 0), (0, 1), (0, 1)], seen
     print("pemu self-check: OK")
 
 

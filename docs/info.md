@@ -10,6 +10,10 @@ demo board) loads programs and config and exchanges data through FIFOs over an S
 on `ui[7:5]`/`uo[7]`. Example firmware: UART TX/RX, SPI modes 0-3, I2C with clock
 stretching, all able to run at the same time.
 
+Between the state machines and the pads sits a pin fabric of 16 LUT + flop cells, also loaded by
+the host. It adds line coding and pin logic the instruction set has no mode for; the examples
+are 10 Mbit/s differential Manchester and an input glitch filter.
+
 ## How to test
 
 Clock at 60 MHz. Over the host SPI port, read register 0x07 (expect `0x50454D55`), then

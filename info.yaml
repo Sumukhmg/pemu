@@ -20,6 +20,7 @@ project:
     - "project.v"
     - "pemu_host.v"
     - "pemu_sm.v"
+    - "pemu_fab.v"
     - "sram_bb.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.

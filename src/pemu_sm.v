@@ -34,6 +34,7 @@ module pemu_sm (
     // pins (pin_in = pad values registered at cycle start)
     input  wire [23:0] pin_in,
     output reg  [23:0] out_wmask, out_wdata, oe_wmask, oe_wdata,
+    input  wire [15:0] fab,                       // pin fabric cell outputs
     // shared IRQ flags
     input  wire [7:0]  irq_in,
     output reg  [7:0]  irq_set, irq_clr,
@@ -135,10 +136,11 @@ module pemu_sm (
       3'd0: in_src = pins32;
       3'd1: in_src = x;
       3'd2: in_src = y;
+      3'd4: in_src = {16'd0, fab};
       3'd5: in_src = crc;
       3'd6: in_src = isr;
       3'd7: in_src = osr;
-      default: in_src = 0;  // null, fab (fabric: W3)
+      default: in_src = 0;  // null
     endcase
     case (arg[2:0])
       3'd0: mov_src = pins32;
@@ -236,7 +238,7 @@ module pemu_sm (
             2'd0: met = pin_in[mod24({1'b0, in_base} + {1'b0, arg[4:0]})] == arg[7];
             2'd1: met = (arg[4:0] < 24 ? pin_in[arg[4:0]] : 1'b0) == arg[7];
             2'd2: met = irq_in[arg[2:0]] == arg[7];
-            default: met = 1'b0 == arg[7];  // fabric: W3
+            default: met = fab[arg[3:0]] == arg[7];
           endcase
           if (arg[6:5] == 2'd2 && met && arg[7]) irq_clr[arg[2:0]] = 1;
           t_act = waiting ? t_active : t != 0;

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Chip-level tests through the real pins only: the host loads programs over the SPI port
 (ui[7] CS_n, ui[6] SCK, ui[5] MOSI, uo[7] MISO), protocol peers sit on the GPIOs.
-Also run on the gate-level netlist by CI (GATES=yes); the long test is RTL only."""
+Also run on the gate-level netlist by CI (GATES=yes)."""
 import os
 import sys
 
@@ -15,7 +15,6 @@ sys.path.insert(0, HERE)
 import pemu  # noqa: E402
 from test_fw import I2cTarget, SpiTarget, i2c_word  # noqa: E402
 
-GL = os.environ.get("GATES") == "yes"
 HALF = 8  # SCK half period in clk cycles (60 MHz / 16 = 3.75 MHz)
 
 
@@ -63,6 +62,12 @@ class Host:
         for k, v in enumerate(pemu.pack_cfg(meta, **cfg)):
             await self.write(pemu.REG_SM + 8 * sm + k, v)
 
+    async def load_fabric(self, *files):
+        src = "\n".join(open(os.path.join(HERE, "..", "fw", f)).read() for f in files)
+        for cell, w0, lut in pemu.fabric(src):
+            await self.write(pemu.REG_FAB_CELL + 2 * cell + 1, lut)
+            await self.write(pemu.REG_FAB_CELL + 2 * cell, w0)
+
     async def start(self, mask):
         self.en = getattr(self, "en", 0) | mask
         await self.write(pemu.REG_CTRL, mask << 4 | self.en)  # restart + enable
@@ -91,11 +96,12 @@ async def test_id_and_pads(dut):
     assert await host.read(pemu.REG_PAD_OUT) == 0x55A5
 
 
-async def loopback(dut, cycles, peers=()):
+async def loopback(dut, cycles, peers=(), noise=0):
     """Each cycle: wire uo[0] -> ui[0] (UART loopback); uio pads are a wired-AND bus of
-    the chip's drivers and the peers (pull-ups), peers see the GPIO index space."""
+    the chip's drivers and the peers (pull-ups), peers see the GPIO index space.
+    noise = n inverts ui[0] for one clock out of every n."""
     ext = 0xFF
-    for _ in range(cycles):
+    for cyc in range(cycles):
         await FallingEdge(dut.clk)
         oe, out = int(dut.uio_oe.value), int(dut.uio_out.value)
         uo = int(dut.uo_out.value)
@@ -107,17 +113,17 @@ async def loopback(dut, cycles, peers=()):
                     ext &= ~(1 << pin)
         dut.uio_in.value = (out | ~oe) & ext & 0xFF
         ui = int(dut.ui_in.value)
-        dut.ui_in.value = ui & ~1 | uo & 1
+        dut.ui_in.value = ui & ~1 | uo & 1 ^ (noise and cyc % noise == 0)
 
 
 UART = dict(clkdiv=2)  # 16 clk per bit: fast for simulation
 
 
-async def start_uart_pair(host):
+async def start_uart_pair(host, rx=15):
     # SM0: UART TX on GPIO 8 (uo[0]); SM1: UART RX on GPIO 15 (ui[0])
     await host.write(pemu.REG_PAD_OUT, 1 << 8)  # TX idles high
     await host.load(0, "uart_tx.pasm", set_base=8, out_base=8, **UART)
-    await host.load(1, "uart_rx.pasm", in_base=15, jmp_pin=15, **UART)
+    await host.load(1, "uart_rx.pasm", in_base=rx, jmp_pin=rx, **UART)
     await host.start(0b0011)
 
 
@@ -137,7 +143,59 @@ async def test_uart_loopback_two_sms(dut):
     assert bytes(got) == msg, got
 
 
-@cocotb.test(skip=GL)
+class ManchesterMonitor:
+    """Decodes a differential 10 Mbit/s Manchester pair: 6 clocks per bit, 1 = low then high."""
+
+    def __init__(self, p, n):
+        self.p, self.n, self.s, self.bad = p, n, [], 0
+
+    def step(self, bus):
+        v = bus >> self.p & 1
+        self.bad += v == (bus >> self.n & 1)
+        self.s.append(v)
+        return {}
+
+    def bits(self, n):
+        # the first data bit is 1: the line idles high, so it starts with the first falling edge
+        i = next(k for k in range(1, len(self.s)) if self.s[k - 1] == 1 and self.s[k] == 0)
+        out = []
+        for k in range(n):
+            a, b = self.s[i + 6 * k:i + 6 * k + 3], self.s[i + 6 * k + 3:i + 6 * k + 6]
+            assert a in ([0] * 3, [1] * 3) and b == [1 - a[0]] * 3, f"bit {k}: {a} {b}"
+            out.append(b[0])
+        return out
+
+
+@cocotb.test()
+async def test_fabric_manchester_and_noisy_uart(dut):
+    """The fabric adds what the SMs have no mode for: Manchester line coding on a
+    differential pair, and a glitch filter in front of the unmodified UART receiver."""
+    host = await setup(dut)
+    await host.load_fabric("manchester.fab", "filter.fab")
+    man = ManchesterMonitor(9, 10)
+    words = [0xD5555555, 0x12345678, 0x00FF00FF, 0xCAFEF00D]
+    await host.load(2, "manchester_tx.pasm", clkdiv=1, side_base=21, out_base=20, autopull=1)
+    lb = cocotb.start_soon(loopback(dut, 10**7, [man], noise=5))
+    await start_uart_pair(host, rx=22)
+    await host.write(pemu.REG_CTRL, 0b0100 << 4 | host.en)  # restart clears the FIFOs: do it first
+    for w in words:
+        await host.write(pemu.REG_TXF + 2, w)
+    host.en |= 0b0100
+    await host.write(pemu.REG_CTRL, host.en)  # then start with the FIFO full: no gaps
+    for b in b"ok":
+        await host.write(pemu.REG_TXF + 0, b)
+    await ClockCycles(dut.clk, 2 * 10 * 16 + 1000)
+    got = []
+    while (await host.read(pemu.REG_STATUS)) >> 9 & 7:
+        got.append(await host.read(pemu.REG_RXF + 1) >> 24)
+        assert len(got) <= 2, f"noise received as data: {got}"
+    lb.cancel()
+    assert bytes(got) == b"ok", got
+    sent = [w >> i & 1 for w in words for i in range(32)]
+    assert man.bad == 0 and man.bits(128) == sent
+
+
+@cocotb.test()
 async def test_four_protocols_concurrently(dut):
     """UART TX->RX loopback, SPI (mode 3) and I2C, all four SMs running at once."""
     host = await setup(dut)

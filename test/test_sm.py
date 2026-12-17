@@ -28,10 +28,8 @@ OP_W = [3, 1, 3, 4, 2, 3, 1, 3]
 def rand_instr(r):
     op = r.choices(range(8), OP_W)[0]
     n = 1 if r.random() < 0.5 else r.randrange(32)  # 1-bit shifts drive CRC/stuffing
-    if op == 1:  # wait: no fabric source yet
-        arg = r.getrandbits(1) << 7 | r.randrange(3) << 5 | r.randrange(32)
-    elif op == 2:  # in: no fabric source yet
-        arg = r.choice([0, 0, 0, 1, 2, 3, 5, 6, 7]) << 5 | n
+    if op == 2:
+        arg = r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 7]) << 5 | n
     elif op == 3:  # out: no exec yet
         arg = r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6]) << 5 | n
     elif op == 4:
@@ -122,7 +120,7 @@ async def run_one(dut, r, idx):
         dut.imem_we.value, dut.imem_addr.value, dut.imem_wdata.value = 1, a, w
         await FallingEdge(dut.clk)
     dut.imem_we.value = 0
-    dut.ext.value = 0
+    dut.ext.value = dut.fab.value = 0
     dut.tx_push.value = dut.rx_pop.value = 0
     await FallingEdge(dut.clk)
     dut.rst_n.value = 1
@@ -141,10 +139,12 @@ async def run_one(dut, r, idx):
             chip.ext ^= 1 << r.randrange(24)
         elif r.random() < 0.03:
             chip.ext = r.getrandbits(24)
+        if r.random() < 0.3:
+            chip.fab ^= 1 << r.randrange(16)
         push = len(sm.txf) < 4 and r.random() < push_p
         pop = len(sm.rxf) > 0 and r.random() < pop_p
         data = r.getrandbits(32)
-        dut.ext.value = chip.ext
+        dut.ext.value, dut.fab.value = chip.ext, chip.fab
         dut.tx_push.value, dut.tx_data.value, dut.rx_pop.value = push, data, pop
         if pop:
             assert int(dut.rx_data.value) == sm.rxf[0], f"{ctx} cyc={cyc}: rx_data"

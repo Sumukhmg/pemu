@@ -28,6 +28,7 @@ module sm_tb ();
   reg [1:0] crc_tap = 0, stuff_mode = 0;
   reg [3:0] stuff_n = 0;
   reg [23:0] ext = 0;
+  reg [15:0] fab = 0;
   reg tx_push = 0, rx_pop = 0;
   reg [31:0] tx_data = 0;
 
