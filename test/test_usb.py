@@ -176,7 +176,7 @@ async def test_usb_ls_transmit(dut):
         assert got == sent[-1] and (data is None or residue == 0xB001), (got, hex(residue))
 
 
-@cocotb.test(skip=os.environ.get("GATES") == "yes")  # 8 minutes on the netlist
+@cocotb.test()  # ~8 minutes on the gate-level netlist
 async def test_usb_ls_receive(dut):
     host, bus = await start_usb(dut)
     r = random.Random(int(os.environ.get("SEED", 1)))
