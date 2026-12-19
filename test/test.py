@@ -13,7 +13,8 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 sys.path.insert(0, HERE)
 import pemu  # noqa: E402
-from test_fw import I2cTarget, SpiTarget, i2c_word  # noqa: E402
+from test_fw import (TCK, TDI, TDO, TMS, SWCLK, SWDIO, I2cTarget, JtagTarget, SpiTarget,  # noqa: E402
+                     SwdTarget, SWD_LINE_RESET, i2c_word, jtag_cmd, swd_check, swd_xfer, tdo_bits)
 
 HALF = 8  # SCK half period in clk cycles (60 MHz / 16 = 3.75 MHz)
 
@@ -231,3 +232,42 @@ async def test_four_protocols_concurrently(dut):
     assert bytes(w >> 24 for w in uart) == b"hi", uart
     assert spi.rx == [0x9F, 0x01, 0x02] and spi_rx == [0xC0, 0xFF, 0xEE], (spi.rx, spi_rx)
     assert [w & 1 for w in i2c_rx] == [0, 0, 0] and i2c.mem[0x20] == 0x77, (i2c_rx, i2c.log)
+
+
+async def stream(host, queues, nrx):
+    """Feed each SM's TX FIFO without overflowing it and drain its RX FIFO, until every
+    SM has returned nrx[sm] words. queues: {sm: [words]}."""
+    got = {sm: [] for sm in queues}
+    while any(len(got[sm]) < nrx[sm] for sm in queues):
+        st = await host.read(pemu.REG_STATUS)
+        for sm, q in queues.items():
+            if q and (st >> 6 * sm & 7) < 4:
+                await host.write(pemu.REG_TXF + sm, q.pop(0))
+            if st >> (6 * sm + 3) & 7:
+                got[sm].append(await host.read(pemu.REG_RXF + sm))
+    return got
+
+
+@cocotb.test()
+async def test_jtag_and_swd_probes(dut):
+    """A debug probe on two SMs at once: JTAG reads an IDCODE, SWD powers up a debug port."""
+    host = await setup(dut)
+    jtag, swd = JtagTarget(), SwdTarget()
+    lb = cocotb.start_soon(loopback(dut, 10**8, [jtag, swd]))
+    await host.write(pemu.REG_PAD_OUT, 1 << SWDIO)
+    await host.write(pemu.REG_PAD_OE, 1 << TCK | 1 << TDI | 1 << TMS | 1 << SWCLK)
+    await host.load(0, "jtag.pasm", side_set=1, side_base=TCK, out_base=TDI, out_count=2,
+                    in_base=TDO, autopull=1, pull_thresh=32)
+    await host.load(1, "swd.pasm", side_set=1, side_base=SWCLK, out_base=SWDIO, in_base=SWDIO,
+                    set_base=SWDIO, set_count=1, autopull=1, pull_thresh=32)
+    await host.start(0b0011)
+    j = [[(1, 0)] * 5 + [(0, 0), (1, 0), (0, 0), (0, 0)], [(0, 0)] * 31 + [(1, 0)]]
+    s = list(SWD_LINE_RESET)
+    for ap, rnw, addr, data in [(0, 1, 0, 0), (0, 0, 4, 0x50000000), (0, 1, 4, 0)]:
+        s += swd_xfer(ap, rnw, addr, data)[0]
+    got = await stream(host, {0: [w for c in j for w in jtag_cmd(c)], 1: s}, {0: 2, 1: 8})
+    lb.cancel()
+    assert tdo_bits(got[0][1], 32) == JtagTarget.IDCODE, [hex(w) for w in got[0]]
+    rx = got[1]
+    assert swd_check(rx[0:3], 1) == SwdTarget.DPIDR and swd_check(rx[5:8], 1) == 0xF0000000, [hex(w) for w in rx]
+    assert swd.errors == 0

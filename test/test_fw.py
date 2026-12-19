@@ -320,3 +320,221 @@ async def test_i2c_400k_clock_stretch_and_nack(dut):
     # nobody at 0x51: the address byte must come back NACKed
     rx = await i2c_run(dut, [i2c_word(0x51 << 1, start=1, stop=1)], tgt, q=12, div=3)
     assert rx == [(0x51 << 1, 1)], rx
+
+
+# ------------------------------------------------------------------ JTAG
+
+TCK, TDI, TMS, TDO = 2, 3, 4, 5
+
+# IEEE 1149.1 TAP controller: state -> (next if TMS=0, next if TMS=1)
+TAP = {
+    "TLR": ("RTI", "TLR"), "RTI": ("RTI", "SDS"),
+    "SDS": ("CDR", "SIS"), "CDR": ("SDR", "E1D"), "SDR": ("SDR", "E1D"),
+    "E1D": ("PDR", "UDR"), "PDR": ("PDR", "E2D"), "E2D": ("SDR", "UDR"), "UDR": ("RTI", "SDS"),
+    "SIS": ("CIR", "TLR"), "CIR": ("SIR", "E1I"), "SIR": ("SIR", "E1I"),
+    "E1I": ("PIR", "UIR"), "PIR": ("PIR", "E2I"), "E2I": ("SIR", "UIR"), "UIR": ("RTI", "SDS"),
+}
+
+
+class JtagTarget:
+    """One TAP: 4-bit IR, IDCODE (0b0001, selected by reset) and BYPASS (0b1111)."""
+
+    IDCODE = 0x4BA00477
+
+    def __init__(self):
+        self.state, self.ir, self.ir_sh, self.dr, self.tdo, self.ptck = "TLR", 1, 0, 0, 1, 0
+        self.dr_len, self.states = 1, []
+
+    def step(self, bus):
+        tck, tms, tdi = bus >> TCK & 1, bus >> TMS & 1, bus >> TDI & 1
+        if tck and not self.ptck:  # rising edge: shift in the current state, then move
+            s = self.state
+            if s == "SDR":
+                self.dr = self.dr >> 1 | tdi << (self.dr_len - 1)
+            elif s == "SIR":
+                self.ir_sh = self.ir_sh >> 1 | tdi << 3
+            self.state = TAP[s][tms]
+            self.states.append(self.state)
+            n = self.state
+            if n == "TLR":
+                self.ir = 1
+            elif n == "CDR":
+                self.dr, self.dr_len = (self.IDCODE, 32) if self.ir == 1 else (0, 1)
+            elif n == "CIR":
+                self.ir_sh = 0b0001  # IEEE: the two LSBs capture 01
+            elif n == "UIR":
+                self.ir = self.ir_sh
+        elif self.ptck and not tck:  # falling edge: TDO from the register being shifted
+            self.tdo = (self.dr & 1) if self.state == "SDR" else (self.ir_sh & 1) if self.state == "SIR" else 1
+        self.ptck = tck
+        return {TDO: self.tdo}
+
+
+def jtag_cmd(tms_tdi):
+    """[(tms, tdi), ...] (<= 32 cycles) -> host words."""
+    words = [len(tms_tdi) - 1]
+    for i in range(0, len(tms_tdi), 16):
+        words.append(sum((tdi | tms << 1) << 2 * k for k, (tms, tdi) in enumerate(tms_tdi[i:i + 16])))
+    return words
+
+
+def tdo_bits(word, n):
+    return word >> (32 - n)
+
+
+@cocotb.test()
+async def test_jtag_idcode_and_bypass(dut):
+    await start(dut)
+    await load(dut, "jtag.pasm", side_set=1, side_base=TCK, out_base=TDI, out_count=2,
+               in_base=TDO, autopull=1, pull_thresh=32,
+               oe_init=1 << TCK | 1 << TDI | 1 << TMS)
+    tgt = JtagTarget()
+    goto_sdr = [(0, 0), (1, 0), (0, 0), (0, 0)]  # TLR/RTI -> RTI -> SDS -> CDR -> SDR
+    cmds = [
+        [(1, 0)] * 5 + goto_sdr,                          # reset, IDCODE selected, into Shift-DR
+        [(0, 0)] * 31 + [(1, 0)],                         # 32 IDCODE bits, last one exits
+        [(1, 0), (1, 0), (1, 0), (0, 0), (0, 0)],         # UDR -> SDS -> SIS -> CIR -> SIR
+        [(0, 1)] * 3 + [(1, 1)] + [(1, 0), (0, 0)],       # IR <- 1111 (BYPASS), UIR -> RTI
+        goto_sdr[1:],                                     # RTI -> SDS -> CDR -> SDR
+        [(0, b) for b in (1, 0, 1, 1, 0, 0, 1)] + [(1, 0)],  # 8 bits through the bypass flop
+    ]
+    host = Host(dut, [w for c in cmds for w in jtag_cmd(c)])
+    await run(dut, host, [tgt], lambda: len(host.rx) == len(cmds), 4000)
+    assert tdo_bits(host.rx[1], 32) == JtagTarget.IDCODE, hex(host.rx[1])
+    assert tgt.ir == 0b1111 and tdo_bits(host.rx[3], 6) & 0xF == 0b0001, (tgt.ir, hex(host.rx[3]))
+    # BYPASS: TDO is TDI one TCK late, after the 0 captured in Capture-DR
+    sent = [1, 0, 1, 1, 0, 0, 1, 0]
+    got = [tdo_bits(host.rx[5], 8) >> i & 1 for i in range(8)]
+    assert got == [0] + sent[:7], (got, sent)
+
+
+# ------------------------------------------------------------------ SWD
+
+SWCLK, SWDIO = 6, 7
+
+
+def parity(v):
+    return bin(v).count("1") & 1
+
+
+class SwdTarget:
+    """ARM SWD debug port (ADIv5), from the spec: samples SWDIO on SWCLK's rising edge and
+    changes it on the rising edge. Needs a line reset (>= 50 ones); ignores bad requests."""
+
+    DPIDR = 0x2BA01477
+
+    def __init__(self, clk=SWCLK, dio=SWDIO):
+        self.clk, self.dio, self.pclk, self.ones, self.up = clk, dio, 0, 0, False
+        self.req, self.plan, self.drive, self.ctrl, self.select = [], [], None, 0, 0
+        self.log, self.errors = [], 0
+
+    def step(self, bus):
+        clk, b = bus >> self.clk & 1, bus >> self.dio & 1
+        if clk and not self.pclk:
+            self._rise(b)
+        self.pclk = clk
+        return {} if self.drive is None else {self.dio: self.drive}
+
+    def _rise(self, b):
+        self.ones = self.ones + 1 if b and self.drive is None else 0
+        if self.ones >= 50:
+            self.up, self.req, self.plan, self.drive = True, [], [], None
+            return
+        if self.plan:
+            act = self.plan.pop(0)
+            self.drive = act if act in (0, 1) else None
+            if act == "s":
+                self.wbits.append(b)
+                if len(self.wbits) == 33:
+                    self._write(sum(x << i for i, x in enumerate(self.wbits[:32])), self.wbits[32])
+            return
+        self.drive = None
+        if self.req or (b and self.up):
+            self.req.append(b)
+        if len(self.req) == 8:
+            start, ap, rnw, a2, a3, par, stop, park = self.req
+            self.req = []
+            if par == ap ^ rnw ^ a2 ^ a3 and stop == 0 and park == 1:
+                self.addr, self.ap, self.wbits = a2 << 2 | a3 << 3, ap, []
+                ack = [1, 0, 0]  # OK
+                if rnw:
+                    v = self._read()
+                    self.log.append(("R", ap, self.addr, v))
+                    self.plan = [None] + ack + [v >> i & 1 for i in range(32)] + [parity(v), None]
+                else:
+                    self.plan = [None] + ack + [None] + ["s"] * 33
+
+    def _read(self):
+        if self.ap:
+            return 0
+        return {0: self.DPIDR, 4: self.ctrl | (self.ctrl & 0x50000000) << 1, 8: 0, 12: 0}[self.addr]
+
+    def _write(self, v, par):
+        self.log.append(("W", self.ap, self.addr, v))
+        if par != parity(v):
+            self.errors += 1
+        elif not self.ap and self.addr == 4:
+            self.ctrl = v & 0x50000F00
+        elif not self.ap and self.addr == 8:
+            self.select = v
+
+
+def swd_drive(bits):
+    """bits: LSB-first int list -> host words."""
+    w = [(len(bits) - 1) << 1 | 1]
+    return w + [sum(b << i for i, b in enumerate(bits[k:k + 32])) for k in range(0, len(bits), 32)]
+
+
+def swd_read(n):
+    return [(n - 1) << 1]
+
+
+def swd_bits(v, n):
+    return [v >> i & 1 for i in range(n)]
+
+
+def swd_request(ap, rnw, addr):
+    a2, a3 = addr >> 2 & 1, addr >> 3 & 1
+    return [1, ap, rnw, a2, a3, ap ^ rnw ^ a2 ^ a3, 0, 1]
+
+
+def swd_xfer(ap, rnw, addr, data=0):
+    """Host words for one transaction plus 8 idle cycles, and the number of RX words."""
+    w = swd_drive(swd_request(ap, rnw, addr)) + swd_read(4)
+    if rnw:
+        w += swd_read(32) + swd_read(2)
+    else:
+        w += swd_read(1) + swd_drive(swd_bits(data, 32) + [parity(data)])
+    return w + swd_drive([0] * 8), 3 if rnw else 2
+
+
+SWD_LINE_RESET = swd_drive([1] * 56 + [0] * 8)
+
+
+def swd_check(rx, rnw):
+    """RX words of one transaction -> data (reads) after checking ACK and parity."""
+    assert rx[0] >> 29 == 0b001, f"ACK {rx[0] >> 29:03b}"  # turnaround, then ACK = OK (LSB first)
+    if rnw:
+        assert rx[2] >> 30 & 1 == parity(rx[1]), "read parity"
+        return rx[1]
+
+
+@cocotb.test()
+async def test_swd_dpidr_and_power_up(dut):
+    await start(dut)
+    await load(dut, "swd.pasm", side_set=1, side_base=SWCLK, out_base=SWDIO, in_base=SWDIO,
+               set_base=SWDIO, set_count=1, autopull=1, pull_thresh=32,
+               oe_init=1 << SWCLK | 1 << SWDIO, out_init=1 << SWDIO)
+    tgt = SwdTarget()
+    seq = [(0, 1, 0, 0), (0, 0, 4, 0x50000000), (0, 1, 4, 0)]  # read DPIDR, power-up request, read CTRL/STAT
+    words, nrx = list(SWD_LINE_RESET), []
+    for ap, rnw, addr, data in seq:
+        w, n = swd_xfer(ap, rnw, addr, data)
+        words, nrx = words + w, nrx + [n]
+    host = Host(dut, words)
+    await run(dut, host, [tgt], lambda: len(host.rx) == sum(nrx), 6000)
+    rx = host.rx
+    assert swd_check(rx[0:3], 1) == SwdTarget.DPIDR, [hex(w) for w in rx]
+    swd_check(rx[3:5], 0)
+    assert swd_check(rx[5:8], 1) == 0xF0000000, hex(rx[6])  # both power-up ACKs
+    assert tgt.errors == 0 and tgt.log[1] == ("W", 0, 4, 0x50000000), tgt.log

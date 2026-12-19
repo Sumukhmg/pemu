@@ -91,6 +91,8 @@ reset), e.g. UART TX idling high.
 | `manchester_tx.pasm` + `manchester.fab` | 2 + 2 cells | 10 Mbit/s differential Manchester (the 10BASE-T line rate) |
 | `usb_ls_tx.pasm`, `usb_ls_rx.pasm` + `usb_ls.fab` | 28, 28 + 10 cells | low-speed USB packets: NRZI, stuffing, CRC16, EOP, clock recovery at ±1.5 % |
 | `filter.fab` | 3 cells | 3-sample majority filter in front of any receiver |
+| `jtag.pasm` | 7 | JTAG controller, 2 bits (TDI, TMS) per TCK, TDO captured; 8.6 MHz TCK at clkdiv 1 |
+| `swd.pasm` | 14 | ARM SWD host as a half-duplex bit engine: the host sequences request, turnaround, ACK and data, so the same program drives other one-wire synchronous buses |
 
 `.define NAME value` in a program can be overridden at assembly time
 (`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz.
