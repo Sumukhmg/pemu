@@ -13,7 +13,7 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "PL_TARGET_DENSITY_PCT": 48,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
@@ -34,7 +34,8 @@
     }
   },
   "RUN_POST_GRT_RESIZER_TIMING": 1,
-  "//": "Routed slack came out 0.6 ns worse than the post-GRT estimate (+0.13 -> -0.50 ns, slow corner), so aim for 1 ns.",
+  "//": "Routed slack comes out 0.6-1.7 ns worse than post-GRT; bigger margins add buffers that break routing, so place timing-driven instead.",
+  "PL_TIMING_DRIVEN": true,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 1.0,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 1.0,
   "DRT_ANTENNA_REPAIR_ITERS": 5,
@@ -60,6 +61,10 @@
   },
 
   "//": "Bottom edge, flipped (FS) so the pins face the logic; x = 3.36 + k * 44.96 puts the macro power columns under the stripes.",
+  "//": "SRAMs have Metal4 power strips with gaps; keep signal routing off them (DRT shorted onto them).",
+  "FP_MACRO_VERTICAL_HALO": 20,
+  "ROUTING_OBSTRUCTIONS": ["Metal4 3.36 3.78 240.16 68.14", "Metal4 452.96 3.78 689.76 68.14", "Metal4 902.56 3.78 1139.36 68.14", "Metal4 1352.16 3.78 1588.96 68.14"],
+
   "MACROS": {
     "RM_IHPSG13_1P_64x16_c2": {
       "instances": {

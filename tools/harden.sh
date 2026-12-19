@@ -1,7 +1,7 @@
 #!/bin/sh
 # Harden the chip locally, like the TinyTapeout/tt-gds-action "gds" job (same LibreLane
-# container, PDK version and template). Needs docker. Result: runs/wokwi/final, reports in
-# runs/wokwi. Precheck and the final GDS for submission still come from GitHub Actions.
+# container, PDK version and template). Needs docker. Result: src/runs/wokwi/final, reports in
+# src/runs/wokwi. Precheck and the final GDS for submission still come from GitHub Actions.
 #   tools/harden.sh [extra librelane args, e.g. --to OpenROAD.GlobalRouting]
 set -e
 cd "$(dirname "$0")/.."
