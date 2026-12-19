@@ -89,13 +89,22 @@ reset), e.g. UART TX idling high.
 | `spi_cpha0.pasm` / `spi_cpha1.pasm` | 8 | controller; CPOL via `.define IDLE/LEAD` → all 4 modes |
 | `i2c.pasm` | 21 | controller, open drain, START/repeated START/STOP, ACK/NACK, clock stretching; `Q` sets the speed |
 | `manchester_tx.pasm` + `manchester.fab` | 2 + 2 cells | 10 Mbit/s differential Manchester (the 10BASE-T line rate) |
-| `usb_ls_tx.pasm`, `usb_ls_rx.pasm` + `usb_ls.fab` | 28, 28 + 10 cells | low-speed USB packets: NRZI, stuffing, CRC16, EOP, clock recovery at ±1.5 % |
+| `usb_ls_tx.pasm`, `usb_ls_rx.pasm` + `usb_ls.fab` | 32, 48 + 10 cells | low-speed USB, host or device role: NRZI, stuffing, CRC16, EOP, clock recovery at ±1.5 %. As a device it ACKs good data and answers IN tokens for its own address and endpoint (queued packet, else NAK) 3.5 bit times after the host's EOP (spec: 2 to 6.5), with no host CPU in the loop |
 | `filter.fab` | 3 cells | 3-sample majority filter in front of any receiver |
 | `jtag.pasm` | 7 | JTAG controller, 2 bits (TDI, TMS) per TCK, TDO captured; 8.6 MHz TCK at clkdiv 1 |
 | `swd.pasm` | 14 | ARM SWD host as a half-duplex bit engine: the host sequences request, turnaround, ACK and data, so the same program drives other one-wire synchronous buses |
 
 `.define NAME value` in a program can be overridden at assembly time
-(`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz.
+(`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz, and how
+the USB programs switch roles (`pemu.USB_DEVICE_TX` swaps a `wait gpio` for a `wait irq`). The
+substitution is textual and whole-word, so a define must not share a name with a mnemonic.
+
+**USB device turnaround.** A low-speed device must answer within 6.5 bit times (260 clocks);
+one host register access over SPI takes about 700. So the decision is on chip: at end of
+packet the receiver compares the whole partial word with the IN token the host pushed
+(`pemu.usb_in_token(addr, endp)`: PID, address, endpoint and CRC5 in one `jmp x!=y`) and the
+CRC residue with 0xB001, then raises IRQ 0 when the host's EOP ends; the transmitter waits
+`TURN` eighths of a bit and sends whatever the host queued earlier, or a NAK it built at reset.
 
 ## Generic protocol assists
 

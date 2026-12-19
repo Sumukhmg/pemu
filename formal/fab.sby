@@ -1,0 +1,13 @@
+[options]
+mode prove
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -formal pemu_fab.v fab_props.v
+prep -top fab_props
+
+[files]
+../src/pemu_fab.v
+fab_props.v

@@ -1,0 +1,18 @@
+# Every program, every host: FIFO bounds and order, shift counter bounds (unbounded proof).
+[options]
+mode prove
+
+[engines]
+abc pdr
+
+[script]
+read_verilog -formal -DFORMAL -DSIM pemu_sm.v sram_any.v
+prep -top pemu_sm
+memory_map
+techmap
+opt -fast
+setundef -anyseq
+
+[files]
+../src/pemu_sm.v
+sram_any.v

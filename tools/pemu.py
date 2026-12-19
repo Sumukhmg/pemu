@@ -146,6 +146,24 @@ def pack_cfg(meta, **cfg):
     ]
 
 
+USB_PID = dict(OUT=0xE1, IN=0x69, SETUP=0x2D, DATA0=0xC3, DATA1=0x4B, ACK=0xD2, NAK=0x5A)
+USB_DEVICE_TX = dict(TSRC="irq", TIDX=0, PULLMODE="noblock", TURN=28)  # usb_ls_tx.pasm defines
+USB_DEVICE_RX = dict(SKIP=22)                                          # usb_ls_rx.pasm defines
+
+
+def usb_token(addr, endp):
+    """The 16 bits after a token's PID, LSB first: address, endpoint, CRC5 (sent MSb first)."""
+    v, r = addr | endp << 7, 0x1F
+    for i in range(11):
+        r = (r << 1) & 0x1F ^ (0x05 if (r >> 4) ^ (v >> i & 1) else 0)
+    return v | bitrev(~r & 0x1F, 5) << 11
+
+
+def usb_in_token(addr, endp):
+    """What usb_ls_rx.pasm holds after an IN token to (addr, endp): push it to that SM's TX FIFO."""
+    return (USB_PID["IN"] | usb_token(addr, endp) << 8) << 8
+
+
 # ---------------------------------------------------------------- pin fabric
 
 NCELLS = 16
@@ -638,6 +656,8 @@ def demo():
         f.step(pad_out=1, pad_in=(i in (1, 3)) << 3)
         seen.append((f.q & 1, f.pads(0, 0)[0] >> 21 & 1))
     assert seen == [(0, 1), (1, 1), (1, 0), (0, 0), (0, 1), (0, 1)], seen
+    # USB token CRC5, against the spec's examples
+    assert usb_token(0, 0) == 0x1000 and usb_token(0x15, 0xE) >> 11 == bitrev(0x17, 5)
     print("pemu self-check: OK")
 
 

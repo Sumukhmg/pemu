@@ -433,4 +433,41 @@ module pemu_sm (
     end
   end
 
+`ifdef FORMAL
+  // Proved for every program (formal/sm.sby: the instruction memory output is unconstrained)
+  // and every host behaviour: FIFOs never over- or underflow, the shift counters stay in range,
+  // and the TX FIFO hands the SM words in the order the host pushed them.
+  reg init = 1;
+  always @(posedge clk) init <= 0;
+  always @(*) if (init) assume (!rst_n);
+  always @(*) begin
+    assume (push_thresh >= 1 && push_thresh <= 32 && pull_thresh >= 1 && pull_thresh <= 32);
+    assume (crc_width >= 1 && crc_width <= 32);
+    assume (out_base <= 23 && set_base <= 23 && side_base <= 23 && in_base <= 23 && jmp_pin <= 23);
+    assume (out_count <= 24 && set_count <= 5);
+  end
+  always @(*) if (!init && rst_n) begin
+    assert (tx_lvl <= 4 && rx_lvl <= 4);
+    assert (tx_lvl[1:0] == tx_wr - tx_rd && rx_lvl[1:0] == rx_wr - rx_rd);
+    assert (isr_cnt <= 32 && osr_cnt <= 32);
+    if (tx_pop) assert (tx_lvl != 0);
+    if (rx_push) assert (rx_lvl != 4 || rx_out_ok);
+  end
+  // order: the k-th word accepted into the TX FIFO is the k-th word the SM takes out
+  (* anyconst *) reg [3:0] k;
+  reg [4:0] n_in, n_out;
+  reg [31:0] kword;
+  always @(posedge clk)
+    if (!rst_n) begin n_in <= 0; n_out <= 0; end
+    else begin
+      if (tx_in_ok && n_in != 31) begin n_in <= n_in + 5'd1; if (n_in == k) kword <= tx_data; end
+      if (tx_pop && n_out != 31) n_out <= n_out + 5'd1;
+    end
+  wire [4:0] kpos = {1'b0, k} - n_out;
+  always @(*) if (!init && rst_n && n_in != 31 && n_out != 31) begin
+    assert (n_in - n_out == {2'd0, tx_lvl});
+    if (n_out <= k && k < n_in) assert (txq[tx_rd + kpos[1:0]] == kword);
+    if (tx_pop && n_out == k) assert (tx_head == kword);
+  end
+`endif
 endmodule

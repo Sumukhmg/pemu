@@ -78,7 +78,7 @@ class Bus:
     """The two wires: the chip if it drives, else the peer, else idle J (pull-up on D-)."""
 
     def __init__(self, dut):
-        self.dut, self.tx, self.log = dut, [], []
+        self.dut, self.tx, self.log, self.trace, self.starts = dut, [], [], [], []  # trace: (state, chip drives)
         cocotb.start_soon(self.run())
 
     async def run(self):
@@ -91,6 +91,7 @@ class Bus:
             if oe:
                 s = (out & 1, out >> 1)
             self.dut.uio_in.value = 0xFC | s[0] | s[1] << 1
+            self.trace.append((s, bool(oe)))
             if self.log and self.log[-1][-1] is not None:  # None marks a finished packet
                 p = self.log[-1]
                 p.append(s)
@@ -98,10 +99,21 @@ class Bus:
                     p.append(None)
             elif last == J and s == K:
                 self.log.append([s])
+                self.starts.append((len(self.trace) - 1, bool(oe)))
             last = s
 
     def packets(self):
         return [decode(p[:-1]) for p in self.log if p[-1] is None]
+
+    def replies(self):
+        """The chip's packets, each with its gap in bit times from the end of the host's EOP
+        (SE0 + one J bit) to the chip's first K."""
+        out = []
+        for (t, chip), p in zip(self.starts, self.log):
+            if chip and p[-1] is None:
+                se0 = max(i for i in range(t) if self.trace[i] == (SE0, False))
+                out.append((decode(p[:-1]), (t - se0 - 1 - BIT) / BIT))
+        return out
 
     def send(self, body, rate=1.0, jitter=0, r=random):
         """Queue a packet at `rate` times the nominal speed, each edge moved by +-jitter clk."""
@@ -120,12 +132,13 @@ class Bus:
             n = e
 
 
-async def start_usb(dut):
+async def start_usb(dut, device=False):
     host = await setup(dut)
     await host.load_fabric("usb_ls.fab")
-    await host.load(0, "usb_ls_tx.pasm", clkdiv=5, out_base=20, set_base=13, set_count=2,
-                    stuff_pad=4, crc_tap="out", **CRC16)
-    await host.load(1, "usb_ls_rx.pasm", in_base=21, jmp_pin=22, autopush=True, crc_tap="in", **CRC16)
+    await host.load(0, "usb_ls_tx.pasm", pemu.USB_DEVICE_TX if device else None, clkdiv=5,
+                    out_base=20, set_base=13, set_count=2, stuff_pad=4, crc_tap="out", **CRC16)
+    await host.load(1, "usb_ls_rx.pasm", pemu.USB_DEVICE_RX if device else None, in_base=21,
+                    jmp_pin=22, autopush=True, crc_tap="in", **CRC16)
     bus = Bus(dut)
     await host.start(0b11)
     return host, bus
@@ -201,3 +214,46 @@ async def test_usb_ls_receive(dut):
     await ClockCycles(dut.clk, 60 * BIT)
     got, _ = await receive(host)
     assert got == bytes([PIDS["ACK"]]), got
+
+
+def token(pid, addr, endp):
+    return bytes([PIDS[pid]]) + pemu.usb_token(addr, endp).to_bytes(2, "little")
+
+
+@cocotb.test()
+async def test_usb_ls_device_replies(dut):
+    """The chip as a low-speed device: it ACKs good data and answers IN tokens for its own
+    address and endpoint (with the queued packet, or a NAK) inside the spec's turnaround
+    window, with no host involvement; everything else gets no reply."""
+    host, bus = await start_usb(dut, device=True)
+    PIDS.update(SETUP=0x2D, NAK=0x5A)
+    await host.write(pemu.REG_TXF + 1, pemu.usb_in_token(0, 0))
+    await send(host, PIDS["ACK"])                      # queued reply for the SETUP's data
+    setup_pkt = bytes.fromhex("8006000100004000")     # GET_DESCRIPTOR(device)
+    desc = bytes.fromhex("1201100100000008")
+    steps = [
+        (token("SETUP", 0, 0), None),
+        (bytes([PIDS["DATA0"]]) + setup_pkt + crc16(setup_pkt), b"\xd2"),     # ACK
+        (token("IN", 0, 0), b"\x5a"),                                         # nothing queued: NAK
+        ("queue", None),
+        (token("IN", 0, 0), bytes([PIDS["DATA1"]]) + desc + crc16(desc)),
+        (token("IN", 5, 0), None),                                            # another device
+        (token("IN", 0, 1), None),                                            # another endpoint
+        (bytes([PIDS["DATA0"]]) + setup_pkt + bytes([crc16(setup_pkt)[0] ^ 1, crc16(setup_pkt)[1]]), None),
+    ]
+    want = []
+    for body, reply in steps:
+        if body == "queue":
+            await send(host, PIDS["DATA1"], desc)
+            continue
+        bus.send(body)
+        await ClockCycles(dut.clk, BIT * (8 * len(body) + 60))
+        got, _ = await receive(host)                  # the host side sees every packet
+        assert got == body, (got.hex(), body.hex())
+        if reply:
+            want.append(reply)
+        replies = bus.replies()
+        assert [p for p, _ in replies] == want, (body.hex(), [(p.hex(), g) for p, g in replies])
+    gaps = [g for _, g in bus.replies()]
+    assert all(2 <= g <= 6.5 for g in gaps), gaps
+    dut._log.info(f"turnaround gaps (bit times): {gaps}")
