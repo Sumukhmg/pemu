@@ -40,6 +40,7 @@ jobs:
           make fw
           python -m cocotb_tools.check_results results.xml
           make chip
+          python -m cocotb_tools.check_results results.xml
           make fpga
           python -m cocotb_tools.check_results results.xml
 
