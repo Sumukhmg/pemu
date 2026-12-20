@@ -11,6 +11,7 @@ bitwise arbitration, receive with ACK), 10BASE-T Ethernet transmit, and low-spee
 
 | | |
 |---|---|
+| [docs/writeup.md](docs/writeup.md) | **start here**: the idea, how each protocol maps onto the chip, results, limitations |
 | [docs/isa.md](docs/isa.md) | architecture, instruction set, pin fabric, host interface |
 | [docs/verification.md](docs/verification.md) | how it is verified, how to rerun it, how AI was used |
 | [docs/info.md](docs/info.md) | Tiny Tapeout datasheet: pins, how to test |
