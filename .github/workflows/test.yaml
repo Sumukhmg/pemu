@@ -40,6 +40,7 @@ jobs:
           make fw
           python -m cocotb_tools.check_results results.xml
           make chip
+          make fpga
           python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary

@@ -61,8 +61,14 @@ VERILOG_SOURCES = $(SRC_DIR)/pemu_fab.v
 SIM_BUILD = sim_build/fab
 endif
 
+# The FPGA build's host path (fpga/jtag_host.v + spi_master.v) driving the chip:  make fpga
+ifeq ($(TOPLEVEL),fpga_tb)
+VERILOG_SOURCES += $(PWD)/fpga_tb.v $(PWD)/../fpga/jtag_host.v $(PWD)/../fpga/spi_master.v
+SIM_BUILD = sim_build/fpga
+endif
+
 .DEFAULT_GOAL := sim
-.PHONY: sm fw fab chip
+.PHONY: sm fw fab chip fpga
 sm:
 	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_sm sim
 
@@ -76,6 +82,9 @@ fab:
 # Whole chip vs the model, cycle by cycle (RTL only: reads internal state):  make chip  [PROGS=n CYCLES=n SEED=n]
 chip:
 	$(MAKE) COCOTB_TEST_MODULES=test_chip sim
+
+fpga:
+	$(MAKE) TOPLEVEL=fpga_tb COCOTB_TEST_MODULES=test_fpga sim
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim

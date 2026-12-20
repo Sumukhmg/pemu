@@ -41,6 +41,7 @@ firmware can't share a misreading.
 | USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
 | USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
 | Demo-board host driver | `host/pemu_board.py` (MicroPython, for the RP2350) runs unchanged against the RTL: its pin writes reach `ui_in` through cocotb's bridge. It loads a UART self-test image and reads the bytes back |
+| FPGA host path | `host/pemu_jtag.py`, the PC-side driver for the DE10-Standard build, runs unchanged: its JTAG scans drive `fpga/jtag_host.v` (the logic behind Intel's virtual JTAG node), whose SPI master loads the UART self-test into the chip RTL and reads it back (`make fpga`). The whole suite also passes with the FPGA's RAM in place of the SRAM macro |
 
 Chip-level tests (`test/test.py`) run the same firmware through the real host SPI port and the
 pads: four protocols on four SMs at once, Manchester line coding and a glitch filter in the
@@ -107,6 +108,8 @@ Each of these planted bugs was caught by the check named:
 | 4-SM Ethernet: SM 3 doesn't CRC its own bytes | FCS check |
 | Board driver reads the wrong STATUS bits | board test |
 | Board driver never raises SCK | board test (ID check) |
+| FPGA bridge shifts JTAG data the wrong way | FPGA host test |
+| FPGA SPI master samples MISO on the wrong edge | FPGA host test |
 | USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
 
 ## Reproduce
@@ -114,7 +117,7 @@ Each of these planted bugs was caught by the check named:
 ```
 export PATH=~/tools/oss-cad-suite/bin:$PATH
 python3 tools/pemu.py                       # model self-check
-cd test && make && make sm && make fab && make fw && make chip
+cd test && make && make sm && make fab && make fw && make chip && make fpga
 cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
 ```
 

@@ -16,7 +16,7 @@ layout's gate-level netlist. No hardware change was needed for any of them.
 | Cells | 44,645 standard cells (3,608 flip-flops) + 4 SRAM macros; 54 % of the core |
 | Timing | 60 MHz at every corner (worst setup +0.09 ns at 1.08 V, 125 °C; hold +0.11 ns) |
 | Layout signoff | 0 DRC, 0 antenna, LVS clean, 3 mV worst IR drop; Tiny Tapeout precheck passes |
-| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 29 planted bugs, all caught ([verification.md](verification.md)) |
+| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 31 planted bugs, all caught ([verification.md](verification.md)) |
 
 ## 1. The idea
 
@@ -185,7 +185,7 @@ Summary here; the full account is in [verification.md](verification.md).
   - for all time: the fabric is inert until configured;
   - bounded, over two full transfers: the host SPI port gets every write and read right.
 - **Gate level.** Every chip-level test also runs on the post-layout netlist.
-- **The checks are tested too.** 29 planted bugs (in the RTL, the firmware and the timing) were
+- **The checks are tested too.** 31 planted bugs (in the RTL, the firmware and the timing) were
   each caught by the check named against them. One planted bug revealed a blind spot in a test,
   which we fixed.
 
@@ -207,7 +207,7 @@ Summary here; the full account is in [verification.md](verification.md).
 ```
 export PATH=~/tools/oss-cad-suite/bin:$PATH      # Icarus, Yosys, SymbiYosys
 python3 tools/pemu.py                            # model self-check
-cd test && make && make sm && make fab && make fw && make chip
+cd test && make && make sm && make fab && make fw && make chip && make fpga
 cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
 tools/harden.sh                                  # local LibreLane build (Docker)
 ```

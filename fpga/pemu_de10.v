@@ -3,11 +3,10 @@
 // only the SRAM macro is replaced (fpga_sram.v). Port names follow Terasic System Builder
 // (CLOCK, Button x4, Switch x10, LED x10, GPIO header), which also writes the pin assignments.
 //
+// Host: the PC, over the USB-Blaster cable (virtual JTAG -> jtag_host.v -> the SPI host port).
 // 40-pin GPIO header (3.3 V), pemu pin by GPIO[n]:
-//   GPIO[0]  host CS_n   (ui[7])      GPIO[4..10]  uo[0..6]  (GPIO 8-14)
-//   GPIO[1]  host SCK    (ui[6])      GPIO[11..15] ui[0..4]  (GPIO 15-19)
-//   GPIO[2]  host MOSI   (ui[5])      GPIO[16..23] uio[0..7] (GPIO 0-7, bidirectional)
-//   GPIO[3]  host MISO   (uo[7])
+//   GPIO[4..10]  uo[0..6]  (GPIO 8-14)     GPIO[16..23] uio[0..7] (GPIO 0-7, bidirectional)
+//   GPIO[11..15] ui[0..4]  (GPIO 15-19)    GPIO[3] mirrors MISO (uo[7]) for a logic analyser
 // KEY[0] resets. LEDR[7:0] show uo_out, LEDR[8] PLL locked, LEDR[9] running.
 `default_nettype none
 module pemu_de10 (
@@ -36,8 +35,20 @@ module pemu_de10 (
   reg [1:0] rst_s;
   always @(posedge clk) rst_s <= {rst_s[0], locked & KEY[0]};
 
-  wire [7:0] ui_in = {GPIO[0], GPIO[1], GPIO[2], GPIO[15:11]};
+  wire tck, tdi, tdo, cdr, sdr, udr, cs_n, sck, mosi;
+  sld_virtual_jtag #(
+      .sld_auto_instance_index("YES"), .sld_instance_index(0), .sld_ir_width(1)
+  ) vjtag (
+      .tck(tck), .tdi(tdi), .tdo(tdo), .ir_in(), .ir_out(1'b0),
+      .virtual_state_cdr(cdr), .virtual_state_sdr(sdr), .virtual_state_udr(udr)
+  );
   wire [7:0] uo_out, uio_out, uio_oe;
+  jtag_host host (
+      .tck(tck), .tdi(tdi), .tdo(tdo), .cdr(cdr), .sdr(sdr), .udr(udr),
+      .clk(clk), .rst_n(rst_s[1]), .cs_n(cs_n), .sck(sck), .mosi(mosi), .miso(uo_out[7])
+  );
+
+  wire [7:0] ui_in = {cs_n, sck, mosi, GPIO[15:11]};
   tt_um_sumukhmg_pemu chip (
       .ui_in(ui_in), .uo_out(uo_out),
       .uio_in(GPIO[23:16]), .uio_out(uio_out), .uio_oe(uio_oe),
@@ -53,6 +64,6 @@ module pemu_de10 (
     end
   endgenerate
   assign GPIO[35:24] = 12'bz;
-  assign {GPIO[15:11], GPIO[2:0]} = 8'bz;
+  assign {GPIO[15:11], GPIO[2:0]} = 8'bz;  // inputs; GPIO[2:0] unused
   assign LEDR = {rst_s[1], locked, uo_out};
 endmodule
