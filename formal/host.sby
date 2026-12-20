@@ -1,0 +1,19 @@
+[options]
+mode bmc
+depth 652
+aigsmt none
+
+[engines]
+abc bmc3
+
+[script]
+read_verilog -formal pemu_host.v host_props.v
+prep -top host_props
+memory_map
+techmap
+opt -fast
+setundef -anyseq
+
+[files]
+../src/pemu_host.v
+host_props.v

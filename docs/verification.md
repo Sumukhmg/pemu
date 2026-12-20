@@ -1,0 +1,104 @@
+# How pemu is verified
+
+Every check below can be rerun from this repo with open-source tools (Icarus + cocotb 2.1,
+SymbiYosys, LibreLane). Each check was also broken on purpose to show that it catches bugs
+(see "Do the checks catch bugs?").
+
+## 1. One golden model
+
+`tools/pemu.py` is the specification: an instruction-set simulator (ISS) of the state machines,
+a model of the pin fabric, the assembler, and the host library. `python3 tools/pemu.py` runs its
+own self-check (assembler round trips, USB CRC5 vectors). If the docs and the model disagree,
+the model wins.
+
+## 2. RTL against the model, every cycle
+
+| Test | What it compares | Size in CI |
+|---|---|---|
+| `test_sm.py` | One SM's RTL against the ISS on constrained-random programs. **All architectural state** (PC, X, Y, ISR/OSR and their counts, FIFOs, T, CRC, stuffing state, pins, IRQs) is compared every cycle, while the host pushes and pops FIFOs at random | 200 programs × 400 cycles, new seed each run |
+| `test_fab.py` | Fabric RTL against the model on random configs, random inputs and random rewrites while running | 200 configs × 200 cycles |
+
+The SM test also checks its own coverage. With 100 or more programs it fails unless every opcode,
+both kinds of stall, wait timeout, bit stuffing and destuffing, CRC on IN and OUT, autopush and
+autopull each happened at least 10 times. So a generator that drifts away from parts of the ISA
+breaks the build.
+
+## 3. Firmware against independent protocol peers
+
+The peers are written from the protocol specs, not from our firmware, so the RTL, the ISS and the
+firmware can't share a misreading.
+
+| Firmware | Peer and checks |
+|---|---|
+| UART TX/RX | bit-timed receiver and transmitter |
+| SPI, modes 0–3 | target model for every CPOL/CPHA combination |
+| I2C, 100k and 400k | target with clock stretching; NACK path |
+| JTAG | IEEE 1149.1 TAP state machine; reads IDCODE, then BYPASS |
+| SWD | ARM DP model: line reset, DPIDR read, CTRL/STAT power-up, parity and ACK |
+| USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
+| USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
+
+Chip-level tests (`test/test.py`) run the same firmware through the real host SPI port and the
+pads: four protocols on four SMs at once, Manchester line coding and a glitch filter in the
+fabric, and JTAG plus SWD on two SMs together.
+
+## 4. Formal proofs (`formal/`, run in CI)
+
+| Proof | Kind | Property |
+|---|---|---|
+| `sm.sby` | **unbounded** (`abc pdr`, 79 s) | For any program, config and host behaviour: FIFOs never overflow or underflow, FIFO levels match their pointers, shift counts stay ≤ 32, and every word leaves a FIFO in the order it entered |
+| `fab.sby` | **unbounded** (2 s) | The fabric has no effect until the host writes it, and never drives the input-only pins |
+| `host.sby` | bounded, 652 cycles (both transfers end to end, < 1 s) | A mode-0 controller at the fastest supported SCK (clk/8) sends two back-to-back transfers with free command, data and register values. Every write strobes `wr_en` exactly once with the right address and data; every read strobes `rd_en` once and shifts the register out on MISO, MSB first |
+
+The proof code is compiled only for formal runs (`ifdef FORMAL`), so it never reaches the chip.
+
+## 5. Gate level
+
+The Tiny Tapeout GDS workflow simulates the final post-layout netlist with the IHP cell models.
+Every chip-level test runs there, including the USB device turnaround test (about 15 minutes):
+the 3.5-bit gap measured on gates matches RTL.
+
+## 6. Layout signoff
+
+The final layout (LibreLane, IHP CMOS5L): 0 routing DRC errors, 0 antenna violations, clean LVS,
+3 mV worst IR drop, and setup and hold met at 60 MHz in every corner (worst: +0.09 ns setup at
+the slow corner, 1.08 V and 125 °C). It passes the Tiny Tapeout precheck.
+
+One finding from signoff: the CMOS5L PDK ships an empty `LAYERS_RC`, so place-and-route assumed
+nearly ideal wires and reported paths as meeting timing that failed after routing. We fitted wire
+RC values per layer (`src/config.json`). The estimates before routing can still be optimistic by
+over a nanosecond, so timing is only ever judged on the post-route signoff report.
+
+## Do the checks catch bugs?
+
+Each of these planted bugs was caught by the check named:
+
+| Planted bug | Caught by |
+|---|---|
+| FIFO accepts a push when full (`tx_in_ok = tx_push`) | `sm.sby` |
+| FIFO head reads the write pointer | `sm.sby`, order property |
+| Fabric routes enabled at reset | `fab.sby` |
+| Host port writes on a read command too | `host.sby` |
+| MISO shifts one bit early | `host.sby` |
+| Host data bytes assembled in the wrong order | `host.sby` |
+| JTAG low phase removed (`LO=0`) | JTAG test: IDCODE off by one bit |
+| SWD high phase removed (`HI=0`) | SWD test: bad ACK |
+| USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
+
+## Reproduce
+
+```
+export PATH=~/tools/oss-cad-suite/bin:$PATH
+python3 tools/pemu.py                       # model self-check
+cd test && make && make sm && make fab && make fw
+cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
+```
+
+## How AI was used
+
+The RTL, firmware, tests, proofs and these docs were written with an AI coding assistant
+(Claude), working from a plan and reviews by the team. Its output was never trusted directly.
+Every block of logic had to pass a check that is independent of the code it checks: the ISS, the
+protocol peers or a formal property. Each of those checks was then shown to fail on a planted
+bug. The protocol peers and the model were written from the specs, separately from the firmware
+and RTL they test.

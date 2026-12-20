@@ -1,5 +1,5 @@
 name: formal
-# Unbounded proofs (formal/*.sby); only when the RTL or the proofs change, to save Actions minutes.
+# Formal proofs (formal/*.sby); only when the RTL or the proofs change, to save Actions minutes.
 on:
   push:
     paths: ['src/**', 'formal/**', '.github/workflows/formal.yaml']
@@ -15,3 +15,4 @@ jobs:
           cd formal
           sby -f fab.sby
           sby -f sm.sby
+          sby -f host.sby

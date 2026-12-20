@@ -1,42 +1,19 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/formal/badge.svg)
 
-# Tiny Tapeout Verilog Project Template
+# pemu: a programmable protocol emulator
 
-- [Read the documentation for project](docs/info.md)
+A Tiny Tapeout chip (IHP 130 nm, 8×4 tiles, 60 MHz) that speaks protocols it was never
+hard-wired for. Four small state machines run cycle-exact firmware. Between them and the pads, a
+16-cell LUT fabric adds line codings and pin logic after fabrication.
 
-## What is Tiny Tapeout?
+Firmware in this repo: UART, SPI modes 0–3, I2C with clock stretching, JTAG, SWD, and low-speed
+USB as host or device. The USB device answers IN tokens on its own, inside USB's turnaround window.
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
-
-To learn more and get started, visit https://tinytapeout.com.
-
-## Set up your Verilog project
-
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
-
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
-
-## Enable GitHub actions to build the results page
-
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
-
-## Resources
-
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
-
-## What next?
-
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+| | |
+|---|---|
+| [docs/isa.md](docs/isa.md) | architecture, instruction set, pin fabric, host interface |
+| [docs/verification.md](docs/verification.md) | how it is verified, how to rerun it, how AI was used |
+| [docs/info.md](docs/info.md) | Tiny Tapeout datasheet: pins, how to test |
+| [tools/pemu.py](tools/pemu.py) | golden model, assembler, fabric compiler, host library |
+| [fw/](fw/) | example firmware (`.pasm`) |
+| [test/](test/), [formal/](formal/) | cocotb tests and SymbiYosys proofs |
