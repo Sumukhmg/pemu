@@ -1,6 +1,6 @@
-# pemu ISA — draft v0
+# pemu architecture and ISA
 
-Status: **draft for team review**. Golden model is `tools/pemu.py`; if this doc and the
+The golden model is `tools/pemu.py`; if this doc and the
 model disagree, the model wins and this doc gets fixed.
 
 ## Machine overview
@@ -9,7 +9,7 @@ model disagree, the model wins and this doc gets fixed.
   `RM_IHPSG13_1P_64x16_c2` SRAM macro per SM). `jmp` reaches its 32-word page;
   `mov pc` / `out pc` reach all 64, so an SM can hold two programs and switch.
 - Per SM: `X`, `Y` (32-bit scratch), `ISR`/`OSR` (32-bit shift regs + bit counters),
-  4-deep TX FIFO (host→SM) and RX FIFO (SM→host), fractional clock divider,
+  4-deep TX FIFO (host→SM) and RX FIFO (SM→host), integer clock divider (1–65536),
   `T` timeout counter (16-bit), CRC/LFSR unit, bit-stuff counter.
 - 8 shared IRQ flags (SM↔SM and SM→host).
 - 24 GPIO indices: 20 pads + 4 internal pins (see Pins); `ui[7:5]`/`uo[7]` are the host
@@ -70,7 +70,7 @@ Programs written for RP2040 PIO port with mechanical changes (`!osre` → autopu
 
 | reg | fields |
 |---|---|
-| CLKDIV | int[15:0], frac[7:0] |
+| CLKDIV | int[15:0] |
 | PINCTRL | out_base, out_count, set_base, set_count, side_base, sideset_count, side_pindirs (side-set drives OE, for open drain), in_base, jmp_pin |
 | SHIFTCTRL | in_shift_right, out_shift_right, autopush, autopull, push_thresh, pull_thresh |
 | EXECCTRL | wrap_bottom, wrap_top |
@@ -211,8 +211,10 @@ build meets 60 MHz at every corner with 0.93 ns to spare and passes the Tiny Tap
 and gate-level tests; one net is 12% over the antenna limit. The pin fabric then adds 71K µm²
 to the yosys estimate (16 cells with a full 64:1 crossbar would have added 101K).
 
-## Open questions
+## Design decisions
 
-1. One CRC per SM vs one shared config (saves ~10K µm²).
-2. Host SPI vs 8-bit parallel on uio (faster logic-analyzer readout, costs 8 GPIOs).
-3. Fractional clock divider (I2C "400 kHz" is 385 kHz with integer dividers).
+1. **One CRC unit per SM**, not one shared: two protocols with different CRCs (USB and I2C PEC,
+   say) can run at the same time.
+2. **Host SPI port, not an 8-bit parallel bus on `uio`**: keeps 8 more pins for protocols.
+3. **Integer clock divider only**: a fractional divider adds jitter and area. Rates are whole
+   divisions of 60 MHz, so I2C "400 kHz" runs at 385 kHz, under the spec's 400 kHz maximum.
