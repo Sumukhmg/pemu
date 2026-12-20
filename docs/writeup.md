@@ -16,9 +16,11 @@ layout's gate-level netlist. No hardware change was needed for any of them.
 | Cells | 44,645 standard cells (3,608 flip-flops) + 4 SRAM macros; 54 % of the core |
 | Timing | 60 MHz at every corner (worst setup +0.09 ns at 1.08 V, 125 °C; hold +0.11 ns) |
 | Layout signoff | 0 DRC, 0 antenna, LVS clean, 3 mV worst IR drop; Tiny Tapeout precheck passes |
-| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 23 planted bugs, all caught ([verification.md](verification.md)) |
+| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 29 planted bugs, all caught ([verification.md](verification.md)) |
 
 ## 1. The idea
+
+![pemu block diagram](fig/block.svg)
 
 A fixed protocol block is a bet on which protocols matter. Some bets lose: a UART can't
 speak CAN, and an SPI block can't do SWD's turnaround. A soft CPU can try anything, but it can't
@@ -64,6 +66,7 @@ on, the config registers, the fabric and the host registers.
 | CAN 2.0A TX | 41 | 1 | 1 | stuffing (any/5), CRC15, timeout (bus idle) | 1 Mbit/s |
 | CAN 2.0A RX | 64 | 1 | | destuffing, CRC15, `status` (stuff bit due), IRQ (own frame) | 1 Mbit/s |
 | 10BASE-T TX | 40 | 1 | 2 | CRC32 | 10 Mbit/s |
+| 10BASE-T TX, 64-byte frames | 40 + 20 + 20 + 35 | 4 | 8 | CRC32 (input tap) | 10 Mbit/s |
 | Manchester line code | 2 | 1 | 2 | | 10 Mbit/s |
 | USB low speed (host or device) | 32 + 48 | 2 | 10 | stuffing (ones/6), CRC16, CRC5 by host, timeout (EOP), IRQ (reply) | 1.5 Mbit/s |
 
@@ -108,9 +111,25 @@ the SM's data, half-bit clock and enable pins. The firmware adds the preamble an
 from the CRC unit, the TP_IDL end-of-frame signal and the link pulses a PHY needs to see "link
 up".
 
-One limit is physical, not architectural: the host SPI port carries at most about 6 Mbit/s and
-Ethernet can't pause inside a frame. So a frame takes the 16 bytes that fit in the FIFO
-(addresses, EtherType, 2 data bytes), and the firmware pads it to 64 bytes.
+Ethernet can't pause inside a frame, and the host SPI port carries at most about 6 Mbit/s, so
+the whole frame has to be queued before it starts. One SM's 4-word FIFO holds 16 bytes; the
+single-SM version (`eth_tx.pasm`) sends those and pads the rest of the 64 bytes with zeros.
+
+The four-SM version sends a full 64-byte frame of host data, with no chip change. Each SM
+queues its own slice of the frame (16 + 20 + 20 + 4 bytes), and they hand over on exact bit
+boundaries without talking to each other:
+
+- Three fabric cells divide the 60 MHz clock into a free-running 10 MHz bit clock. Every SM
+  waits on it, so all four agree on where each bit starts.
+- SM 0 raises a "go" pin on bit 0, sends the preamble and SFD, then its 16 bytes.
+- SMs 1 and 2 count bit-clock periods from "go" until their slice starts, send it, and go
+  quiet.
+- SM 3 reads every data bit the others put on the shared data pin into its CRC unit
+  (`crc_tap in`), so it builds the FCS without ever seeing their data. It then sends the last
+  4 bytes, the FCS and TP_IDL.
+
+Nothing in the hardware was designed for this: it uses the internal GPIOs every SM can read, the
+fabric as a clock generator, and the CRC unit's input tap.
 
 ![10BASE-T frame start and end, from the simulation](fig/eth_frame.svg)
 
@@ -166,13 +185,14 @@ Summary here; the full account is in [verification.md](verification.md).
   - for all time: the fabric is inert until configured;
   - bounded, over two full transfers: the host SPI port gets every write and read right.
 - **Gate level.** Every chip-level test also runs on the post-layout netlist.
-- **The checks are tested too.** 23 planted bugs (in the RTL, the firmware and the timing) were
+- **The checks are tested too.** 29 planted bugs (in the RTL, the firmware and the timing) were
   each caught by the check named against them. One planted bug revealed a blind spot in a test,
   which we fixed.
 
 ## 6. Limitations
 
-- 10BASE-T frames carry 16 bytes from the host (see above). There is no 10BASE-T receive.
+- 10BASE-T frames are minimum size: 60 host bytes with four SMs, 16 with one. There is no
+  10BASE-T receive.
 - CAN: no error frames and no automatic retransmission (the host resends); DLC ≤ 8; remote
   frames must have DLC 0; the receiver syncs on SOF only, so nodes must match bit rates to about
   0.3 %.

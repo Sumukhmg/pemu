@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="760" height="400" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <g stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)">
+    <path d="M118,200 H158"/>
+    <path d="M300,200 H322" marker-start="url(#a)"/>
+    <path d="M568,200 H590" marker-start="url(#a)"/>
+    <path d="M700,200 H738" marker-start="url(#a)"/>
+    <path d="M230,262 V310 H445 V292" marker-end="url(#a)"/>
+  </g>
+  <!-- host -->
+  <rect x="12" y="160" width="106" height="80" rx="6" fill="#eef3fb" stroke="#3d6bb3"/>
+  <text x="65" y="190" text-anchor="middle" font-weight="bold">Host</text>
+  <text x="65" y="208" text-anchor="middle">RP2350</text>
+  <text x="65" y="226" text-anchor="middle" font-size="11">SPI ui[7:5], uo[7]</text>
+  <!-- registers -->
+  <rect x="158" y="138" width="142" height="124" rx="6" fill="#f4f4f4" stroke="#666"/>
+  <text x="229" y="162" text-anchor="middle" font-weight="bold">Host port</text>
+  <text x="229" y="184" text-anchor="middle" font-size="12">programs, config</text>
+  <text x="229" y="202" text-anchor="middle" font-size="12">FIFO push / pull</text>
+  <text x="229" y="220" text-anchor="middle" font-size="12">fabric bitstream</text>
+  <text x="229" y="238" text-anchor="middle" font-size="12">pads, IRQs, status</text>
+  <!-- SMs -->
+  <rect x="322" y="40" width="246" height="252" rx="6" fill="#fbf6ec" stroke="#b07d2b"/>
+  <text x="445" y="62" text-anchor="middle" font-weight="bold">4 state machines</text>
+  <g font-size="12">
+    <rect x="336" y="76" width="218" height="150" rx="4" fill="#fff" stroke="#b07d2b"/>
+    <text x="348" y="96">64 × 16 instruction SRAM</text>
+    <text x="348" y="116">X, Y, ISR / OSR, clock divider</text>
+    <text x="348" y="136">TX / RX FIFOs (4 deep)</text>
+    <text x="348" y="160" font-weight="bold">Generic assists</text>
+    <text x="348" y="178">CRC / LFSR (any poly, width)</text>
+    <text x="348" y="196">bit stuff / destuff counter</text>
+    <text x="348" y="214">timeout counter T</text>
+  </g>
+  <rect x="336" y="240" width="218" height="40" rx="4" fill="#fff" stroke="#b07d2b"/>
+  <text x="445" y="265" text-anchor="middle" font-size="12">8 shared IRQ flags</text>
+  <!-- fabric -->
+  <rect x="590" y="120" width="110" height="160" rx="6" fill="#eef7ef" stroke="#3b8a47"/>
+  <text x="645" y="146" text-anchor="middle" font-weight="bold">Pin fabric</text>
+  <text x="645" y="168" text-anchor="middle" font-size="12">16 × (LUT4 + flop)</text>
+  <text x="645" y="196" text-anchor="middle" font-size="11">line coding,</text>
+  <text x="645" y="212" text-anchor="middle" font-size="11">differential pairs,</text>
+  <text x="645" y="228" text-anchor="middle" font-size="11">filters, arbitration,</text>
+  <text x="645" y="244" text-anchor="middle" font-size="11">clocks</text>
+  <text x="645" y="268" text-anchor="middle" font-size="11">GPIO 0-23</text>
+  <!-- pads -->
+  <text x="750" y="186" text-anchor="end" font-size="12" font-weight="bold">pads</text>
+  <text x="750" y="222" text-anchor="end" font-size="11">24</text>
+  <text x="445" y="338" text-anchor="middle" font-size="12" fill="#444">IRQs and internal GPIO 20-23 let the SMs hand work to each other with no host</text>
+  <text x="380" y="380" text-anchor="middle" font-size="11" fill="#666">Nothing above is specific to a protocol: UART, SPI, I2C, JTAG, SWD, CAN, 10BASE-T and USB are all firmware</text>
+</svg>

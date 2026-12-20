@@ -47,7 +47,7 @@ VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
-COCOTB_TEST_MODULES = test,test_usb,test_can,test_eth
+COCOTB_TEST_MODULES = test,test_usb,test_can,test_eth,test_board
 
 # Single-SM lockstep vs the Python ISS:  make sm  [PROGS=n CYCLES=n SEED=n]
 ifeq ($(TOPLEVEL),sm_tb)

@@ -146,6 +146,19 @@ def pack_cfg(meta, **cfg):
     ]
 
 
+def sm_writes(sm, src, defines=None, **cfg):
+    """Host register writes [(addr, data)] that load a program and config into SM `sm` (stopped)."""
+    words, meta = assemble(src, defines)
+    return [(REG_SM + 8 * sm + REG_SM_IMEM, a << 16 | w) for a, w in enumerate(words)] \
+        + [(REG_SM + 8 * sm + k, v) for k, v in enumerate(pack_cfg(meta, **cfg))]
+
+
+def fabric_writes(src):
+    """Host register writes that load a fabric (LUT word before the routing word)."""
+    return [w for cell, w0, lut in fabric(src)
+            for w in ((REG_FAB_CELL + 2 * cell + 1, lut), (REG_FAB_CELL + 2 * cell, w0))]
+
+
 USB_PID = dict(OUT=0xE1, IN=0x69, SETUP=0x2D, DATA0=0xC3, DATA1=0x4B, ACK=0xD2, NAK=0x5A)
 USB_DEVICE_TX = dict(TSRC="irq", TIDX=0, PULLMODE="noblock", TURN=28)  # usb_ls_tx.pasm defines
 USB_DEVICE_RX = dict(SKIP=22)                                          # usb_ls_rx.pasm defines
@@ -208,6 +221,22 @@ def eth_frame(dst, src, ethertype, data=b""):
     assert len(b) <= 16, "eth_tx.pasm takes 16 bytes from the host"
     b = b.ljust(16, b"\0")
     return [int.from_bytes(b[k:k + 4], "little") for k in range(0, 16, 4)]
+
+
+# eth4_*.pasm: the four SMs share one frame. GPIO 20 data, 21 GO, 22 driver on, 23 hold.
+ETH4_HEAD = dict(out_base=20, set_base=21, set_count=3, in_shift_right=False, autopull=True)
+ETH4_PART = dict(out_base=20, in_shift_right=False, autopull=True)
+ETH4_TAIL = dict(out_base=20, in_base=20, set_base=22, set_count=2, in_shift_right=False,
+                 autopull=True, crc_width=32, crc_poly=0xEDB88320, crc_init=0xFFFFFFFF,
+                 crc_reflect=True, crc_tap="in")
+
+
+def eth_frame64(dst, src, ethertype, data=b""):
+    """{SM: TX FIFO words} for eth4_*.pasm: a 64-byte frame from 60 host bytes, zero padded."""
+    b = bytes(dst) + bytes(src) + ethertype.to_bytes(2, "big") + bytes(data)
+    assert len(b) <= 60, "a 64-byte frame holds 60 bytes before the FCS"
+    w = [int.from_bytes(b.ljust(60, b"\0")[k:k + 4], "little") for k in range(0, 60, 4)]
+    return {0: w[:4], 1: w[4:9], 2: w[9:14], 3: w[14:]}
 
 
 # ---------------------------------------------------------------- pin fabric

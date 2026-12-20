@@ -18,9 +18,18 @@ are 10 Mbit/s differential Manchester and an input glitch filter.
 
 ## How to test
 
-Clock at 60 MHz. Over the host SPI port, read register 0x07 (expect `0x50454D55`), then
-load `fw/uart_tx.pasm` into SM0 with TX on GPIO 8 (`uo[0]`) and push bytes to it; see
-`test/test.py` for the full sequence.
+Clock at 60 MHz. On a computer, build a load image: `python3 host/mkimage.py selftest
+selftest.json`. Copy it and `host/pemu_board.py` to the demo board, then in MicroPython:
+
+```python
+import pemu_board
+p = pemu_board.on_demoboard()     # selects the design, 60 MHz, checks the ID register
+p.run_image("selftest.json")      # UART TX looped to UART RX inside the chip, no wiring
+for b in b"pemu": p.push(0, b)
+print(bytes(p.pull(1) >> 24 for _ in range(4)))   # b'pemu'
+```
+
+The same driver runs unchanged against the RTL in `test/test_board.py`.
 
 ## External hardware
 

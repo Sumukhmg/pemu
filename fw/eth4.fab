@@ -1,0 +1,11 @@
+; 10BASE-T with four SMs (eth4_*.pasm): a free-running bit clock all SMs wait on, and the
+; transmit pair TD+ = GPIO 9 (uo[1]), TD- = GPIO 10 (uo[2]).
+; GPIO 20 data, 22 driver enable, 23 hold positive (TP_IDL, link pulses); off = both low.
+div0 @0 = ~div0 & ~div1            ; divide by 3
+div1 @1 = div0
+bclk @2 = bclk ^ div1             ; bit clock, 6 cycles: low = first half, high = second half
+d1  @3 = bclk                 ; the same clock, delayed to line up with the data at the pads
+d2  @4 = d1
+d3  @5 = d2
+tx_p @9  > out = gpio22 & (~(gpio20 ^ d3) | gpio23)
+tx_n @10 > out = gpio22 & (gpio20 ^ d3) & ~gpio23

@@ -55,19 +55,15 @@ class Host:
 
     async def load(self, sm, prog, defines=None, **cfg):
         """Stop the SM, load program + config. Start it with start()."""
-        words, meta = pemu.assemble(open(os.path.join(HERE, "..", "fw", prog)).read(), defines)
         self.en = getattr(self, "en", 0) & ~(1 << sm)
         await self.write(pemu.REG_CTRL, self.en)
-        for a, w in enumerate(words):
-            await self.write(pemu.REG_SM + 8 * sm + pemu.REG_SM_IMEM, a << 16 | w)
-        for k, v in enumerate(pemu.pack_cfg(meta, **cfg)):
-            await self.write(pemu.REG_SM + 8 * sm + k, v)
+        for a, d in pemu.sm_writes(sm, open(os.path.join(HERE, "..", "fw", prog)).read(), defines, **cfg):
+            await self.write(a, d)
 
     async def load_fabric(self, *files):
         src = "\n".join(open(os.path.join(HERE, "..", "fw", f)).read() for f in files)
-        for cell, w0, lut in pemu.fabric(src):
-            await self.write(pemu.REG_FAB_CELL + 2 * cell + 1, lut)
-            await self.write(pemu.REG_FAB_CELL + 2 * cell, w0)
+        for a, d in pemu.fabric_writes(src):
+            await self.write(a, d)
 
     async def start(self, mask):
         self.en = getattr(self, "en", 0) | mask
