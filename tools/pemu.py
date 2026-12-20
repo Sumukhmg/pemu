@@ -198,6 +198,18 @@ def can_parse(words):
     return head >> 7, head >> 6 & 1, data, r == 0
 
 
+ETH_TX = dict(out_base=20, side_base=21, set_base=22, in_shift_right=False, out_shift_right=True, crc_width=32,
+              crc_poly=0xEDB88320, crc_init=0xFFFFFFFF, crc_reflect=True, crc_tap="out")  # eth_tx.pasm
+
+
+def eth_frame(dst, src, ethertype, data=b""):
+    """TX FIFO words for eth_tx.pasm: the first 16 bytes of an Ethernet frame (the rest is zeros)."""
+    b = bytes(dst) + bytes(src) + ethertype.to_bytes(2, "big") + bytes(data)
+    assert len(b) <= 16, "eth_tx.pasm takes 16 bytes from the host"
+    b = b.ljust(16, b"\0")
+    return [int.from_bytes(b[k:k + 4], "little") for k in range(0, 16, 4)]
+
+
 # ---------------------------------------------------------------- pin fabric
 
 NCELLS = 16

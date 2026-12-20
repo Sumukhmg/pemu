@@ -1,0 +1,5 @@
+; 10BASE-T transmit pair for eth_tx.pasm: TD+ = GPIO 9 (uo[1]), TD- = GPIO 10 (uo[2]).
+; Manchester (a 1 is low then high on TD+) of data GPIO 20 and half-bit clock GPIO 21, while
+; GPIO 22 enables the driver; both low = idle. Data 1 with the clock high = positive (link pulse).
+tx_p @9  > out = gpio22 & ~(gpio20 ^ gpio21)
+tx_n @10 > out = gpio22 & (gpio20 ^ gpio21)

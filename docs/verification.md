@@ -36,6 +36,7 @@ firmware can't share a misreading.
 | JTAG | IEEE 1149.1 TAP state machine; reads IDCODE, then BYPASS |
 | SWD | ARM DP model: line reset, DPIDR read, CTRL/STAT power-up, parity and ACK |
 | CAN 2.0A, transmit and receive | wired-AND bus with a receiving node (destuffs, checks CRC15, stuffing and fixed fields, drives ACK) and a second transmitter. Transmit: frames of 0 to 8 bytes, remote frames, a stuff bit right after the CRC, no-ACK reporting, arbitration won and lost. Receive: the chip ACKs good frames and not bad-CRC ones, and decodes every frame. Both on one chip: it doesn't ACK its own frames, and ACKs the frame that beat it. Every edge, the chip's ACK included, sits on a bit boundary |
+| 10BASE-T, transmit | a monitor written from IEEE 802.3 clause 14 decodes the pair: Manchester with every edge on the half-bit grid, preamble and SFD, TP_IDL (250–375 ns positive, then off), link pulses (100 ns, spacing, none right after a frame). The FCS is checked with zlib's CRC-32, not the chip's CRC unit |
 | USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
 | USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
 
@@ -91,6 +92,10 @@ Each of these planted bugs was caught by the check named:
 | CAN receiver ACKs 4 cycles early | receive test: ACK edge off the bit boundary |
 | CAN receiver ACKs a bad CRC | receive test |
 | CAN receiver ACKs its own frames | node test: ACK slot on the bus |
+| 10BASE-T FCS not reset after the SFD | FCS check |
+| 10BASE-T preamble one pair short | preamble check |
+| 10BASE-T padding not zero | frame check |
+| 10BASE-T half-bit one cycle short | edge-grid check |
 | USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
 
 ## Reproduce

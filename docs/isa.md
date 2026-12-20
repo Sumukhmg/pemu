@@ -95,6 +95,7 @@ reset), e.g. UART TX idling high.
 | `swd.pasm` | 14 | ARM SWD host as a half-duplex bit engine: the host sequences request, turnaround, ACK and data, so the same program drives other one-wire synchronous buses |
 | `can_tx.pasm` + `can.fab` | 41 + 1 cell | CAN 2.0A transmitter for a TXD/RXD transceiver: waits for bus idle, hardware stuffing (any/5) and CRC15, bitwise arbitration (one fabric cell flags "sent recessive, read dominant"; the SM stops driving and drops the rest of the frame), ACK check. 1 Mbit/s at clkdiv 2; host packs frames with `pemu.can_frame` |
 | `can_rx.pasm` | 64 | CAN 2.0A receiver: syncs on SOF, samples at 50 %, destuffs and checks CRC15 in hardware, ACKs good frames on time, but not the chip's own (IRQ 1 from `can_tx`). Each bit loop asks `status` whether the next bit is a stuff bit, so only real bits are counted; `pemu.can_parse` decodes |
+| `eth_tx.pasm` + `eth.fab` | 40 + 2 cells | 10BASE-T transmitter: link pulses (100 ns, ~16 ms) while idle, then preamble and SFD, 16 bytes from the host (`pemu.eth_frame`: addresses, EtherType, 2 data bytes), zero padding to 64 bytes, FCS from the CRC unit, TP_IDL. The fabric makes the 3-state pair (positive, negative, off). Only 16 bytes come from the host: the SPI port (~6 Mbit/s) can't feed 10 Mbit/s, and a frame can't pause |
 
 `.define NAME value` in a program can be overridden at assembly time
 (`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz, and how

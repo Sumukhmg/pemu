@@ -7,7 +7,7 @@ hard-wired for. Four small state machines run cycle-exact firmware. Between them
 16-cell LUT fabric adds line codings and pin logic after fabrication.
 
 Firmware in this repo: UART, SPI modes 0–3, I2C with clock stretching, JTAG, SWD, CAN 2.0A (transmit with
-bitwise arbitration, receive with ACK), and low-speed USB as host or device. The USB device answers IN tokens on its own, inside USB's turnaround window.
+bitwise arbitration, receive with ACK), 10BASE-T Ethernet transmit, and low-speed USB as host or device. The USB device answers IN tokens on its own, inside USB's turnaround window.
 
 | | |
 |---|---|
