@@ -167,6 +167,13 @@ source multiplexer and shifter into its registers, with +0.09 ns to spare at the
 More margin would need a pipeline stage. Since the chip passes signoff at every corner, we left
 the single-cycle design as it is.
 
+**Using it.** The chip is ready to drive on day one. `host/pemu_board.py` is the MicroPython
+driver for the Tiny Tapeout demo board's RP2350, and `host/mkimage.py` turns firmware into the
+register writes it loads. The same RTL runs on an FPGA (`fpga/`, a Terasic DE10-Standard), where
+the PC is the host over the board's programming cable: an Intel virtual JTAG node feeds a small
+SPI master wired to the chip's host port. Both drivers share one class, and both run unchanged
+against the RTL in the test suite, so neither was written blind.
+
 ## 5. Verification
 
 Summary here; the full account is in [verification.md](verification.md).
