@@ -164,6 +164,21 @@ def usb_in_token(addr, endp):
     return (USB_PID["IN"] | usb_token(addr, endp) << 8) << 8
 
 
+CAN_TX = dict(set_count=1, in_base=20, jmp_pin=20, in_shift_right=False, out_shift_right=False,
+              autopull=True, stuff_mode="any", stuff_n=5, stuff_pad=7, crc_width=15,
+              crc_poly=0x4599, crc_init=0, crc_tap="out")  # can_tx.pasm; add out_base/set_base, clkdiv
+
+
+def can_frame(ident, data=b"", rtr=False):
+    """TX FIFO words for can_tx.pasm: a CAN 2.0A data (or remote) frame, bits after SOF."""
+    assert ident < 1 << 11 and len(data) <= 8
+    v, n = ident << 7 | int(rtr) << 6 | len(data), 18  # ID, RTR, IDE = 0, r0 = 0, DLC
+    for b in data:
+        v, n = v << 8 | b, n + 8
+    v <<= -n % 32
+    return [n - 1] + [v >> (32 * k) & 0xFFFFFFFF for k in reversed(range((n + 31) // 32))]
+
+
 # ---------------------------------------------------------------- pin fabric
 
 NCELLS = 16

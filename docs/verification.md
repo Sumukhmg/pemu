@@ -35,12 +35,13 @@ firmware can't share a misreading.
 | I2C, 100k and 400k | target with clock stretching; NACK path |
 | JTAG | IEEE 1149.1 TAP state machine; reads IDCODE, then BYPASS |
 | SWD | ARM DP model: line reset, DPIDR read, CTRL/STAT power-up, parity and ACK |
+| CAN 2.0A, transmit | wired-AND bus with a receiving node (destuffs, checks CRC15, stuffing and fixed fields, drives ACK) and a second transmitter. Checks frames from 0 to 8 bytes, remote frames, a stuff bit right after the CRC, no-ACK reporting, and arbitration won and lost. Every edge sits on a bit boundary |
 | USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
 | USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
 
 Chip-level tests (`test/test.py`) run the same firmware through the real host SPI port and the
 pads: four protocols on four SMs at once, Manchester line coding and a glitch filter in the
-fabric, and JTAG plus SWD on two SMs together.
+fabric, and JTAG plus SWD on two SMs together, and CAN against the spec-written nodes above.
 
 ## 4. Formal proofs (`formal/`, run in CI)
 
@@ -83,6 +84,9 @@ Each of these planted bugs was caught by the check named:
 | Host data bytes assembled in the wrong order | `host.sby` |
 | JTAG low phase removed (`LO=0`) | JTAG test: IDCODE off by one bit |
 | SWD high phase removed (`HI=0`) | SWD test: bad ACK |
+| CAN arbitration check removed | arbitration test: the loser corrupts the winner's frame |
+| CAN stuff slot too short (`stuff_pad=0`) | CAN test: receiver sees a stuff error |
+| CAN CRC delimiter sent dominant | CAN test: delimiter check |
 | USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
 
 ## Reproduce

@@ -8,7 +8,7 @@ instruction set.
 Four state machines run firmware from their own 64-word SRAM. A host (the RP2350 on the
 demo board) loads programs and config and exchanges data through FIFOs over an SPI port
 on `ui[7:5]`/`uo[7]`. Example firmware: UART TX/RX, SPI modes 0-3, I2C with clock
-stretching, JTAG and SWD debug probes, and low-speed USB as host or device (the device ACKs
+stretching, JTAG and SWD debug probes, a CAN 2.0A transmitter with bitwise arbitration, and low-speed USB as host or device (the device ACKs
 and answers IN tokens on its own, inside USB's turnaround window), able to run at the same time.
 
 Between the state machines and the pads sits a pin fabric of 16 LUT + flop cells, also loaded by
@@ -25,4 +25,5 @@ load `fw/uart_tx.pasm` into SM0 with TX on GPIO 8 (`uo[0]`) and push bytes to it
 
 Pull-up resistors (e.g. 4.7k) on the I2C lines when using I2C on `uio`; a USB-UART adapter
 to see UART output; for USB, D- on `uio[0]` and D+ on `uio[1]` with a 1.5k pull-up on D-
-(low-speed device) and series resistors.
+(low-speed device) and series resistors; for CAN, a transceiver (e.g. TJA1050) with TXD on
+`uo[0]` and RXD on `uio[0]`.
