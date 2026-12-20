@@ -1,0 +1,64 @@
+# pemu on the DE10-Standard
+
+The chip RTL from `src/` runs unchanged on a Terasic DE10-Standard (Cyclone V SX
+5CSXFC6D6F31C6N) at 60 MHz. Only the IHP SRAM macro is swapped for FPGA RAM
+(`fpga_sram.v`); the full test suite also passes on that RAM model
+(`make -C test SRAM_MODEL=$PWD/fpga/fpga_sram.v`).
+
+Estimated size, from yosys `synth_intel_alm`: about 10,200 LUTs, 2,600 flip-flops and 4 M10K blocks,
+roughly a quarter of the device. Quartus gives the real numbers and the 60 MHz timing.
+
+## Build (Windows or Linux; Quartus does not run on macOS)
+
+1. Install **Quartus Prime Lite** (free) with **Cyclone V** device support.
+2. Run **DE10-Standard System Builder** from the board's System CD (Terasic website). Project
+   name `pemu_de10`; tick **CLOCK**, **Button x 4**, **Switch x 10**, **LED x 10** and the
+   **GPIO header**; Generate. It writes the `.qpf`/`.qsf` with the correct pin assignments.
+3. Replace the generated `pemu_de10.v` with this folder's `pemu_de10.v`. If the port names
+   System Builder generated differ (`CLOCK_50`, `KEY`, `SW`, `LEDR`, `GPIO`), rename them
+   in `pemu_de10.v` to match, without editing the `.qsf`.
+4. Add the sources: **Project > Add/Remove Files**: `fpga/pemu_de10.v`, `fpga/fpga_sram.v`,
+   `src/project.v`, `src/pemu_host.v`, `src/pemu_sm.v`, `src/pemu_fab.v`. Do not add
+   `src/sram_bb.v`.
+5. Add a clock constraint: a file `pemu_de10.sdc` with
+   ```
+   create_clock -period 20.000 [get_ports CLOCK_50]
+   derive_pll_clocks
+   derive_clock_uncertainty
+   ```
+6. **Compile**. Check **Timing Analyzer > Slow 1100mV 85C Model**: setup slack on the PLL
+   clock must be positive. Then **Programmer** > USB-Blaster > program the `.sof`.
+
+After programming, LEDR[8] (PLL locked) and LEDR[9] (running) light up; KEY[0] resets.
+
+## Wiring the host
+
+A Raspberry Pi Pico (MicroPython) is the host, as the RP2350 is on the Tiny Tapeout board.
+The GPIO header is 3.3 V, the same as the Pico.
+
+| Pico | DE10 GPIO header | pemu |
+|---|---|---|
+| GP2 | GPIO[0] | host CS_n (ui[7]) |
+| GP3 | GPIO[1] | host SCK (ui[6]) |
+| GP4 | GPIO[2] | host MOSI (ui[5]) |
+| GP5 | GPIO[3] | host MISO (uo[7]) |
+| GND | any GND pin | |
+
+Protocol pins: `uo[0..6]` on GPIO[4..10], `ui[0..4]` on GPIO[11..15], `uio[0..7]` on
+GPIO[16..23]. Check the header pin numbers against the System CD's pin table before wiring.
+
+## First test
+
+On the computer: `python3 host/mkimage.py selftest selftest.json`. Copy `selftest.json` and
+`host/pemu_board.py` to the Pico, then:
+
+```python
+import pemu_board
+p = pemu_board.on_pico()          # reads the ID register: fails if wiring or clock is wrong
+p.run_image("selftest.json")      # UART TX -> RX inside the chip
+for b in b"pemu": p.push(0, b)
+print(bytes(p.pull(1) >> 24 for _ in range(4)))   # b'pemu'
+```
+
+Then real peripherals: UART to a USB-UART adapter on GPIO[4] (`uo[0]`), I2C/SPI parts on
+`uio`, and the scope or logic analyser on the 10BASE-T pair (`uo[1]`, `uo[2]`).

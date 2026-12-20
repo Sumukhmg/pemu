@@ -17,5 +17,6 @@ bitwise arbitration, receive with ACK), 10BASE-T Ethernet transmit, and low-spee
 | [docs/info.md](docs/info.md) | Tiny Tapeout datasheet: pins, how to test |
 | [tools/pemu.py](tools/pemu.py) | golden model, assembler, fabric compiler, host library |
 | [fw/](fw/) | example firmware (`.pasm`) |
+| [fpga/](fpga/) | the same RTL on a Terasic DE10-Standard (Cyclone V), with build steps |
 | [host/](host/) | MicroPython driver for the TT demo board, and the image builder it loads |
 | [test/](test/), [formal/](formal/) | cocotb tests and SymbiYosys proofs |
