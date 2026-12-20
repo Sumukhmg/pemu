@@ -17,6 +17,7 @@ the model wins.
 |---|---|---|
 | `test_sm.py` | One SM's RTL against the ISS on constrained-random programs. **All architectural state** (PC, X, Y, ISR/OSR and their counts, FIFOs, T, CRC, stuffing state, pins, IRQs) is compared every cycle, while the host pushes and pops FIFOs at random | 200 programs × 400 cycles, new seed each run |
 | `test_fab.py` | Fabric RTL against the model on random configs, random inputs and random rewrites while running | 200 configs × 200 cycles |
+| `test_chip.py` | The whole chip against the model: all four SMs, the pin fabric, pad registers, shared IRQs and input synchronizers, with programs, config and fabric loaded through the real SPI host port. All four SMs' state, the pads, IRQs and fabric are compared every cycle, while the outside pins toggle at random. Every third scenario is an "IRQ storm" (all SMs setting and clearing the same flags) | 9 scenarios × 1500 cycles |
 
 The SM test also checks its own coverage. With 100 or more programs it fails unless every opcode,
 both kinds of stall, wait timeout, bit stuffing and destuffing, CRC on IN and OUT, autopush and
@@ -80,6 +81,9 @@ Each of these planted bugs was caught by the check named:
 | FIFO accepts a push when full (`tx_in_ok = tx_push`) | `sm.sby` |
 | FIFO head reads the write pointer | `sm.sby`, order property |
 | Fabric routes enabled at reset | `fab.sby` |
+| Pin-write priority between SMs reversed | `test_chip.py` |
+| IRQ clear wins over set | `test_chip.py` (IRQ storm) |
+| One input synchronizer stage missing | `test_chip.py` |
 | Host port writes on a read command too | `host.sby` |
 | MISO shifts one bit early | `host.sby` |
 | Host data bytes assembled in the wrong order | `host.sby` |
@@ -103,7 +107,7 @@ Each of these planted bugs was caught by the check named:
 ```
 export PATH=~/tools/oss-cad-suite/bin:$PATH
 python3 tools/pemu.py                       # model self-check
-cd test && make && make sm && make fab && make fw
+cd test && make && make sm && make fab && make fw && make chip
 cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
 ```
 

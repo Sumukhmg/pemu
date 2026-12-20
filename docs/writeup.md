@@ -16,7 +16,7 @@ layout's gate-level netlist. No hardware change was needed for any of them.
 | Cells | 44,645 standard cells (3,608 flip-flops) + 4 SRAM macros; 54 % of the core |
 | Timing | 60 MHz at every corner (worst setup +0.09 ns at 1.08 V, 125 °C; hold +0.11 ns) |
 | Layout signoff | 0 DRC, 0 antenna, LVS clean, 3 mV worst IR drop; Tiny Tapeout precheck passes |
-| Verification | cycle-by-cycle comparison against a golden model, protocol peers written from the specs, 3 formal proofs, gate-level runs, and 20 planted bugs, all caught ([verification.md](verification.md)) |
+| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 23 planted bugs, all caught ([verification.md](verification.md)) |
 
 ## 1. The idea
 
@@ -146,7 +146,8 @@ Summary here; the full account is in [verification.md](verification.md).
 - **One golden model** (`tools/pemu.py`) is the spec, the assembler and the host library.
 - **The RTL is compared with the model every cycle** on constrained-random programs, with a
   coverage gate that fails the build if any opcode, stall, timeout, stuffing or CRC path goes
-  unexercised.
+  unexercised. One SM is checked in depth; the whole chip (four SMs, fabric, pads, shared IRQs)
+  is checked together, loaded through the real host port.
 - **Firmware runs against peers written from the specs**, not from our code. Examples: an IEEE
   1149.1 TAP, an ARM debug port, a CAN receiver that drives ACK and a competing CAN transmitter, a
   USB bus model, and an 802.3 Manchester decoder whose FCS check uses zlib.
@@ -156,7 +157,7 @@ Summary here; the full account is in [verification.md](verification.md).
   - for all time: the fabric is inert until configured;
   - bounded, over two full transfers: the host SPI port gets every write and read right.
 - **Gate level.** Every chip-level test also runs on the post-layout netlist.
-- **The checks are tested too.** 20 planted bugs (in the RTL, the firmware and the timing) were
+- **The checks are tested too.** 23 planted bugs (in the RTL, the firmware and the timing) were
   each caught by the check named against them. One planted bug revealed a blind spot in a test,
   which we fixed.
 
@@ -177,7 +178,7 @@ Summary here; the full account is in [verification.md](verification.md).
 ```
 export PATH=~/tools/oss-cad-suite/bin:$PATH      # Icarus, Yosys, SymbiYosys
 python3 tools/pemu.py                            # model self-check
-cd test && make && make sm && make fab && make fw   # chip-level, lockstep, fabric, firmware
+cd test && make && make sm && make fab && make fw && make chip
 cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
 tools/harden.sh                                  # local LibreLane build (Docker)
 ```

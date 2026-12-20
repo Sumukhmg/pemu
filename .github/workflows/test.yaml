@@ -39,6 +39,8 @@ jobs:
           # firmware vs UART/SPI/I2C peers
           make fw
           python -m cocotb_tools.check_results results.xml
+          make chip
+          python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
         uses: test-summary/action@v2.6

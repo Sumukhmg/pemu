@@ -62,7 +62,7 @@ SIM_BUILD = sim_build/fab
 endif
 
 .DEFAULT_GOAL := sim
-.PHONY: sm fw fab
+.PHONY: sm fw fab chip
 sm:
 	$(MAKE) TOPLEVEL=sm_tb COCOTB_TEST_MODULES=test_sm sim
 
@@ -72,6 +72,10 @@ fw:
 
 fab:
 	$(MAKE) TOPLEVEL=pemu_fab COCOTB_TEST_MODULES=test_fab sim
+
+# Whole chip vs the model, cycle by cycle (RTL only: reads internal state):  make chip  [PROGS=n CYCLES=n SEED=n]
+chip:
+	$(MAKE) COCOTB_TEST_MODULES=test_chip sim
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim
