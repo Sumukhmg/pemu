@@ -7,7 +7,7 @@ import random
 import cocotb
 from cocotb.triggers import ClockCycles, FallingEdge
 
-from test_fw import pemu  # also puts tools/ on sys.path
+from test_fw import dump_trace, pemu  # also puts tools/ on sys.path
 from test import setup
 
 BIT = 40  # clk per bit: 60 MHz / 1.5 Mbit/s
@@ -256,4 +256,9 @@ async def test_usb_ls_device_replies(dut):
         assert [p for p, _ in replies] == want, (body.hex(), [(p.hex(), g) for p, g in replies])
     gaps = [g for _, g in bus.replies()]
     assert all(2 <= g <= 6.5 for g in gaps), gaps
+    t, _ = [st for st in bus.starts if st[1]][-1]                  # the DATA1 reply
+    se0 = max(i for i in range(t) if bus.trace[i] == (SE0, False))
+    seg = bus.trace[se0 - 12 * BIT:t + 12 * BIT]
+    dump_trace("usb_turnaround", bit=BIT, dm=[s[0][0] for s in seg], dp=[s[0][1] for s in seg],
+               chip=[int(s[1]) for s in seg], eop_end=12 * BIT + BIT + 1, reply=t - (se0 - 12 * BIT))
     dut._log.info(f"turnaround gaps (bit times): {gaps}")

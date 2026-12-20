@@ -15,6 +15,15 @@ HERE = os.path.dirname(__file__)
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import pemu  # noqa: E402
 
+
+def dump_trace(name, **data):
+    """With TRACE_DIR set, save a trace for tools/figures.py (docs/fig/)."""
+    d = os.environ.get("TRACE_DIR")
+    if d:
+        import json
+        os.makedirs(d, exist_ok=True)
+        json.dump(data, open(os.path.join(d, name + ".json"), "w"))
+
 DEFAULTS = dict(
     clkdiv=1, out_base=0, out_count=1, set_base=0, set_count=1, side_base=0, side_set=0,
     side_pindirs=0, in_base=0, jmp_pin=0, in_shift_right=1, out_shift_right=1, autopush=0,

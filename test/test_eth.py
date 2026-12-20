@@ -7,7 +7,7 @@ import zlib
 import cocotb
 from cocotb.triggers import ClockCycles, FallingEdge
 
-from test_fw import pemu  # also puts tools/ on sys.path
+from test_fw import dump_trace, pemu  # also puts tools/ on sys.path
 from test import setup
 
 POS, NEG, IDLE = (1, 0), (0, 1), (0, 0)
@@ -97,6 +97,8 @@ async def test_eth_10baset_transmit(dut):
         want = dst + src + et.to_bytes(2, "big") + data
         assert len(f) == 68 and f[:16] == want and f[16:64] == bytes(48), f.hex()
         assert int.from_bytes(f[64:], "little") == zlib.crc32(f[:64]), "FCS"
+        enc = lambda seg: [{POS: 1, NEG: -1, IDLE: 0}[x] for x in seg]  # noqa: E731
+        dump_trace("eth_frame", start=enc(line.s[a - 30:a + 6 * 72]), end=enc(line.s[b - 6 * 40:b + 30]))
     t_end = b
     await ClockCycles(dut.clk, NLP_PERIOD + 1000)
     nxt = [p for p in line.bursts(t_end) if p[1] - p[0] == 6]

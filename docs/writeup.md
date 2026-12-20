@@ -83,6 +83,8 @@ transmitter SM waits on that IRQ for a tuned delay and sends the reply the host 
 it built at reset. The measured gap is 3.5 bit times, the same at RTL and on gates. The
 same two programs act as the USB host when two `.define`s change.
 
+![USB device turnaround, from the simulation](fig/usb_turnaround.svg)
+
 ### CAN: arbitration in one fabric cell
 
 On a CAN bus, a node that sends recessive but reads dominant has lost and must stop at once. An
@@ -97,6 +99,8 @@ runs, so a counted loop would lose track of where the ACK slot is. Each receive 
 reads `status`, which has a "stuff bit due" flag, before it samples. It counts only real bits,
 and drives the ACK slot on the bit boundary within ±2 clocks.
 
+![CAN arbitration, from the simulation](fig/can_arbitration.svg)
+
 ### 10BASE-T: a three-state line from two digital pins
 
 10BASE-T needs three line states: positive, negative and off (idle). Two cells make that from
@@ -108,6 +112,8 @@ One limit is physical, not architectural: the host SPI port carries at most abou
 Ethernet can't pause inside a frame. So a frame takes the 16 bytes that fit in the FIFO
 (addresses, EtherType, 2 data bytes), and the firmware pads it to 64 bytes.
 
+![10BASE-T frame start and end, from the simulation](fig/eth_frame.svg)
+
 ### The pin fabric: logic without a place-and-route step
 
 16 cells is small, so the fabric was designed to need no tools. Every cell is registered, so no
@@ -117,6 +123,9 @@ cells, pad inputs and internal pins on pins 2–3). That halves the multiplexer 
 full crossbar. Because of that structure, `pemu.fabric()` compiles a text file like
 `lost @0 > int = gpio8 & ~in0` straight to configuration words. It reports an error if an
 expression can't be routed.
+
+The three figures are drawn from traces the tests record (`TRACE_DIR=... make`, then
+`tools/figures.py`), not by hand.
 
 ## 4. Building it
 

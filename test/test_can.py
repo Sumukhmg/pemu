@@ -5,7 +5,7 @@ receiver that destuffs, checks CRC15 and drives the ACK slot, and a second trans
 import cocotb
 from cocotb.triggers import ClockCycles, FallingEdge
 
-from test_fw import pemu  # also puts tools/ on sys.path
+from test_fw import dump_trace, pemu  # also puts tools/ on sys.path
 from test import setup
 
 CLKDIV = 2
@@ -43,6 +43,7 @@ class Bus:
 
     def __init__(self, dut):
         self.dut, self.trace, self.ack_low, self.peer = dut, [], False, None
+        self.chip, self.other = [], []  # the chip's TXD and the other nodes, per clock
         cocotb.start_soon(self.run())
 
     async def run(self):
@@ -50,6 +51,8 @@ class Bus:
             await FallingEdge(self.dut.clk)
             peer = self.peer.level(len(self.trace)) if self.peer else 1  # every clock: it watches for SOF
             v = int(self.dut.uo_out.value) & 1 & peer & (not self.ack_low)
+            self.chip.append(int(self.dut.uo_out.value) & 1)
+            self.other.append(int(peer and not self.ack_low))
             self.dut.uio_in.value = 0xFE | v
             self.trace.append(v)
 
@@ -229,6 +232,9 @@ async def test_can_arbitration(dut):
     assert await result(host) == 2, "chip should report lost arbitration"
     f = await next_frame(dut, rx, 0)
     assert not peer.lost and f[:3] == (0x120, 0, b"\x5a"), f
+    t0 = f[3]
+    dump_trace("can_arbitration", bit=BIT, bus=bus.trace[t0 - BIT:t0 + 16 * BIT],
+               chip=bus.chip[t0 - BIT:t0 + 16 * BIT], other=bus.other[t0 - BIT:t0 + 16 * BIT])
     check_timing(bus, f[3], frame_bits(0x120, b"\x5a"))
     bus.peer = None                               # the chip retries alone: the FIFO was drained
     await send(host, 0x123, b"\x01\x02\x03\x04\x05")
