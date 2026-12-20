@@ -35,7 +35,7 @@ firmware can't share a misreading.
 | I2C, 100k and 400k | target with clock stretching; NACK path |
 | JTAG | IEEE 1149.1 TAP state machine; reads IDCODE, then BYPASS |
 | SWD | ARM DP model: line reset, DPIDR read, CTRL/STAT power-up, parity and ACK |
-| CAN 2.0A, transmit | wired-AND bus with a receiving node (destuffs, checks CRC15, stuffing and fixed fields, drives ACK) and a second transmitter. Checks frames from 0 to 8 bytes, remote frames, a stuff bit right after the CRC, no-ACK reporting, and arbitration won and lost. Every edge sits on a bit boundary |
+| CAN 2.0A, transmit and receive | wired-AND bus with a receiving node (destuffs, checks CRC15, stuffing and fixed fields, drives ACK) and a second transmitter. Transmit: frames of 0 to 8 bytes, remote frames, a stuff bit right after the CRC, no-ACK reporting, arbitration won and lost. Receive: the chip ACKs good frames and not bad-CRC ones, and decodes every frame. Both on one chip: it doesn't ACK its own frames, and ACKs the frame that beat it. Every edge, the chip's ACK included, sits on a bit boundary |
 | USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
 | USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
 
@@ -87,6 +87,10 @@ Each of these planted bugs was caught by the check named:
 | CAN arbitration check removed | arbitration test: the loser corrupts the winner's frame |
 | CAN stuff slot too short (`stuff_pad=0`) | CAN test: receiver sees a stuff error |
 | CAN CRC delimiter sent dominant | CAN test: delimiter check |
+| CAN receiver counts stuff bits as data | receive test: frame not ACKed |
+| CAN receiver ACKs 4 cycles early | receive test: ACK edge off the bit boundary |
+| CAN receiver ACKs a bad CRC | receive test |
+| CAN receiver ACKs its own frames | node test: ACK slot on the bus |
 | USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
 
 ## Reproduce

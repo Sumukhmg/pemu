@@ -6,8 +6,8 @@ A Tiny Tapeout chip (IHP 130 nm, 8×4 tiles, 60 MHz) that speaks protocols it wa
 hard-wired for. Four small state machines run cycle-exact firmware. Between them and the pads, a
 16-cell LUT fabric adds line codings and pin logic after fabrication.
 
-Firmware in this repo: UART, SPI modes 0–3, I2C with clock stretching, JTAG, SWD, CAN 2.0A (with
-bitwise arbitration), and low-speed USB as host or device. The USB device answers IN tokens on its own, inside USB's turnaround window.
+Firmware in this repo: UART, SPI modes 0–3, I2C with clock stretching, JTAG, SWD, CAN 2.0A (transmit with
+bitwise arbitration, receive with ACK), and low-speed USB as host or device. The USB device answers IN tokens on its own, inside USB's turnaround window.
 
 | | |
 |---|---|

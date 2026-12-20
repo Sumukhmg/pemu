@@ -93,7 +93,8 @@ reset), e.g. UART TX idling high.
 | `filter.fab` | 3 cells | 3-sample majority filter in front of any receiver |
 | `jtag.pasm` | 7 | JTAG controller, 2 bits (TDI, TMS) per TCK, TDO captured; 8.6 MHz TCK at clkdiv 1 |
 | `swd.pasm` | 14 | ARM SWD host as a half-duplex bit engine: the host sequences request, turnaround, ACK and data, so the same program drives other one-wire synchronous buses |
-| `can_tx.pasm` + `can.fab` | 39 + 1 cell | CAN 2.0A transmitter for a TXD/RXD transceiver: waits for bus idle, hardware stuffing (any/5) and CRC15, bitwise arbitration (one fabric cell flags "sent recessive, read dominant"; the SM stops driving and drops the rest of the frame), ACK check. 1 Mbit/s at clkdiv 2; host packs frames with `pemu.can_frame` |
+| `can_tx.pasm` + `can.fab` | 41 + 1 cell | CAN 2.0A transmitter for a TXD/RXD transceiver: waits for bus idle, hardware stuffing (any/5) and CRC15, bitwise arbitration (one fabric cell flags "sent recessive, read dominant"; the SM stops driving and drops the rest of the frame), ACK check. 1 Mbit/s at clkdiv 2; host packs frames with `pemu.can_frame` |
+| `can_rx.pasm` | 64 | CAN 2.0A receiver: syncs on SOF, samples at 50 %, destuffs and checks CRC15 in hardware, ACKs good frames on time, but not the chip's own (IRQ 1 from `can_tx`). Each bit loop asks `status` whether the next bit is a stuff bit, so only real bits are counted; `pemu.can_parse` decodes |
 
 `.define NAME value` in a program can be overridden at assembly time
 (`pemu.assemble(src, {"Q": 12})`), which is how one source serves 100 kHz and 400 kHz, and how

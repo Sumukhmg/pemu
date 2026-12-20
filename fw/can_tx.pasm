@@ -6,7 +6,8 @@
 ; Config: out_base, set_base = TXD; in_base = jmp_pin = 20; in/out shift left; autopull;
 ; stuff any/5, stuff_pad 7; CRC15 poly 0x4599 init 0, crc_tap out. TXD idles high (PAD_OUT).
 ; Host: pemu.can_frame(id, data) (word 0 = bits after SOF - 1, then those bits MSB first),
-; queued whole before the SM runs. RX FIFO, one word per frame: 1 ACKed, 0 no ACK, 2 lost.
+; queued whole before the SM runs. RX FIFO, one word per frame, low 2 bits: 1 ACKed, 0 no ACK,
+; 2 lost. Sets IRQ 1 for the frame it sends, so can_rx.pasm on the same chip does not ACK it.
 ; Not checked: stuff bits read back (receivers flag those). No error frames or retries; the
 ; host resends.
 .define RXD 0
@@ -25,7 +26,7 @@ idle:
     jmp tmo go
     jmp idle
 go:
-    mov crc, null
+    irq 1                   ; "this frame is ours": can_rx.pasm does not ACK it
     in pins, 1              ; reads 0: the stuff counter now holds the SOF
     set pins, 0 [29]        ; SOF
 bits:
@@ -44,12 +45,14 @@ crcbits:
     jmp pin lost [5]
     jmp x-- crcbits
     out pins, 1 [22]        ; CRC delimiter; a pending stuff bit goes out first
-    mov isr, null [29]
+    mov crc, null [29]      ; ready for the next frame
     in pins, 2              ; ACK slot: GPIO 20 = 1 if someone drove it dominant
     push
 .wrap
 lost:
     in pins, 1              ; reads 1, so the next SOF restarts the stuff count cleanly
+    irq clear 1             ; the frame on the bus is someone else's
+    mov crc, null
 drain:
     jmp !x done             ; drop what is left of the frame (x bits)
     out null, 1

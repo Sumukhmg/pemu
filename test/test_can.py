@@ -24,10 +24,10 @@ def crc15(f):
     return r
 
 
-def frame_bits(ident, data=b"", rtr=False):
+def frame_bits(ident, data=b"", rtr=False, crc_xor=0):
     """Bits on the wire from SOF to the end of EOF, as the sender drives them (ACK slot recessive)."""
     f = [0] + bits(ident, 11) + [int(rtr), 0, 0] + bits(len(data), 4) + [b for x in data for b in bits(x, 8)]
-    f += bits(crc15(f), 15)
+    f += bits(crc15(f) ^ crc_xor, 15)
     out, run, last = [], 0, None
     for b in f:
         out.append(b)
@@ -131,9 +131,14 @@ class Transmitter:
     """A second transmitting node. It joins the bus on the next SOF (hard sync) and drops out
     if a recessive bit it sends reads back dominant, as the spec requires."""
 
-    def __init__(self, bus, ident, data=b""):
-        self.bus, self.wire, self.t0, self.lost = bus, frame_bits(ident, data), None, False
+    def __init__(self, bus, ident, data=b"", at=None, crc_xor=0):
+        """at: start at this clock instead of joining the next SOF."""
+        self.bus, self.wire, self.t0, self.lost = bus, frame_bits(ident, data, crc_xor=crc_xor), at, False
+        self.acked = None
         bus.peer = self
+
+    def done(self):
+        return self.t0 is not None and len(self.bus.trace) > self.t0 + len(self.wire) * BIT
 
     def level(self, i):
         if self.t0 is None:
@@ -141,8 +146,10 @@ class Transmitter:
                 self.t0 = i - 1
             return 1
         k = (i - self.t0) // BIT
-        if self.lost or k >= len(self.wire):
+        if self.lost or k >= len(self.wire) or i < self.t0:
             return 1
+        if k == len(self.wire) - 9 and (i - self.t0) % BIT == BIT // 2 + 1:
+            self.acked = not self.bus.trace[i - 1]  # ACK slot, sampled mid-bit
         if (i - self.t0) % BIT == BIT // 2 + 1 and self.wire[k] and not self.bus.trace[i - 1] and k < 16:  # SOF, ID, RTR, plus room for stuff bits
             self.lost = True  # arbitration field: recessive sent, dominant read
             return 1
@@ -175,7 +182,7 @@ async def next_frame(dut, rx, n):
 async def result(host):
     for _ in range(100):
         if (await host.read(pemu.REG_STATUS)) >> 3 & 7:
-            return await host.read(pemu.REG_RXF + 0)
+            return await host.read(pemu.REG_RXF + 0) & 3
     raise AssertionError("no result word")
 
 
@@ -234,3 +241,76 @@ async def test_can_arbitration(dut):
     f = await next_frame(dut, rx, 2)
     assert f[:3] == (0x123, 0, b"\x07"), f
     check_timing(bus, f[3], frame_bits(0x123, b"\x07"))
+
+
+async def start_can_rx(dut, tx=False):
+    """SM 1 runs the receiver; with tx, SM 0 runs the transmitter on the same pins."""
+    host = await setup(dut)
+    await host.write(pemu.REG_PAD_OUT, 1 << 8)
+    if tx:
+        await host.load_fabric("can.fab")
+        await host.load(0, "can_tx.pasm", clkdiv=CLKDIV, out_base=8, set_base=8, **pemu.CAN_TX)
+    await host.load(1, "can_rx.pasm", clkdiv=CLKDIV, in_base=0, set_base=8, **pemu.CAN_RX)
+    bus = Bus(dut)
+    await host.start(0b11 if tx else 0b10)
+    return host, bus
+
+
+async def rx_words(host):
+    words = []
+    while (await host.read(pemu.REG_STATUS)) >> 9 & 7:
+        words.append(await host.read(pemu.REG_RXF + 1))
+    return words
+
+
+async def peer_frame(dut, bus, ident, data=b"", crc_xor=0):
+    peer = Transmitter(bus, ident, data, at=len(bus.trace) + 20 * BIT, crc_xor=crc_xor)
+    while not peer.done():
+        await ClockCycles(dut.clk, BIT)
+    return peer
+
+
+@cocotb.test()
+async def test_can_receive(dut):
+    """The chip as the only other node: it receives, checks the CRC and ACKs, on time."""
+    host, bus = await start_can_rx(dut)
+    for ident, data in [(0x123, bytes(range(1, 9))), (0x7FF, b""), (0x000, b"\x00\x00"),
+                        (0x555, b"\xff\xff\xff"), (0x100, TAIL), (0x2AA, b"\x0f\xf0\x3c")]:
+        peer = await peer_frame(dut, bus, ident, data)
+        assert peer.acked, f"frame {ident:#x} not ACKed"
+        check_timing(bus, peer.t0, peer.wire)
+        assert pemu.can_parse(await rx_words(host)) == (ident, 0, data, True)
+    peer = await peer_frame(dut, bus, 0x321, b"\x42", crc_xor=1)  # wrong CRC: no ACK
+    assert not peer.acked
+    ident, _, data, ok = pemu.can_parse(await rx_words(host))
+    assert (ident, data, ok) == (0x321, b"\x42", False)
+    peer = await peer_frame(dut, bus, 0x0F0, b"\x99")             # and it recovers
+    assert peer.acked and pemu.can_parse(await rx_words(host)) == (0x0F0, 0, b"\x99", True)
+
+
+@cocotb.test()
+async def test_can_node(dut):
+    """Transmitter and receiver on one chip: the receiver hears its own frames without ACKing
+    them, and ACKs the frame that beat it in arbitration."""
+    host, bus = await start_can_rx(dut, tx=True)
+    rx = Receiver(bus, ack=False)                                 # listens only
+    await send(host, 0x123, b"\x01\x02")
+    assert await result(host) == 0
+    t0 = (await next_frame(dut, rx, 0))[3]
+    ack_slot = t0 + (len(frame_bits(0x123, b"\x01\x02")) - 9) * BIT + BIT // 2
+    assert bus.trace[ack_slot] == 1, "the chip must not ACK its own frame"
+    assert pemu.can_parse(await rx_words(host)) == (0x123, 0, b"\x01\x02", True)  # its own echo
+    rx.ack = True
+    await send(host, 0x124, b"\x03")
+    assert await result(host) == 1, "another node ACKs"
+    await next_frame(dut, rx, 1)
+    assert pemu.can_parse(await rx_words(host)) == (0x124, 0, b"\x03", True)
+    rx.ack = False
+    peer = Transmitter(bus, 0x120, b"\x5a")                       # wins against 0x123
+    await send(host, 0x123, b"\x05")
+    assert await result(host) == 2
+    while not peer.done():
+        await ClockCycles(dut.clk, BIT)
+    assert peer.acked, "the chip's receiver must ACK the winner"
+    check_timing(bus, peer.t0, peer.wire)
+    assert pemu.can_parse(await rx_words(host)) == (0x120, 0, b"\x5a", True)

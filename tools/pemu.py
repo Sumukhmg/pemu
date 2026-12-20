@@ -179,6 +179,25 @@ def can_frame(ident, data=b"", rtr=False):
     return [n - 1] + [v >> (32 * k) & 0xFFFFFFFF for k in reversed(range((n + 31) // 32))]
 
 
+CAN_RX = dict(in_shift_right=False, out_shift_right=True, autopush=True, stuff_mode="any",
+              stuff_n=5, crc_width=15, crc_poly=0x4599, crc_init=0, crc_tap="in")  # can_rx.pasm
+
+
+def can_parse(words):
+    """can_rx.pasm's RX words for one frame -> (id, rtr, data, crc_ok); None if words are missing."""
+    head = words[0] & 0x3FFFF
+    dlc, n = head & 15, 8 * (head & 15) + 15
+    if len(words) < 1 + (n + 31) // 32:
+        return None
+    full, part = words[1:1 + n // 32], words[1 + n // 32]
+    bits = "".join(f"{w:032b}" for w in full) + f"{part:032b}"[32 - n % 32:]
+    data = bytes(int(bits[8 * k:8 * k + 8], 2) for k in range(dlc))
+    r = 0  # CRC15 over SOF (0), header and data, then the received CRC: 0 if right
+    for b in f"0{head:018b}" + bits:
+        r = (r << 1 ^ (0x4599 if (r >> 14) ^ int(b) else 0)) & 0x7FFF
+    return head >> 7, head >> 6 & 1, data, r == 0
+
+
 # ---------------------------------------------------------------- pin fabric
 
 NCELLS = 16
