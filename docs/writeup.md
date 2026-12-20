@@ -224,8 +224,8 @@ Tiny Tapeout precheck and repeats the tests on the gate-level netlist.
 
 ## 8. How AI was used
 
-The RTL, firmware, tests, proofs and these documents were written with an AI coding assistant
-(Claude), working from our plan and reviews. Nothing it wrote was trusted on its word. Each piece
+The RTL, firmware, tests, proofs and these documents were written with an AI coding assistant,
+working from our plan and reviews. Nothing it wrote was trusted on its word. Each piece
 had to pass a check written independently of it (the golden model, a spec-written peer or a
 formal property), and each check was shown to catch a planted bug. Details are in
 [verification.md](verification.md#how-ai-was-used).

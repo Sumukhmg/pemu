@@ -123,8 +123,8 @@ cd ../formal && sby -f sm.sby && sby -f fab.sby && sby -f host.sby
 
 ## How AI was used
 
-The RTL, firmware, tests, proofs and these docs were written with an AI coding assistant
-(Claude), working from a plan and reviews by the team. Its output was never trusted directly.
+The RTL, firmware, tests, proofs and these docs were written with an AI coding assistant,
+working from a plan and reviews by the team. Its output was never trusted directly.
 Every block of logic had to pass a check that is independent of the code it checks: the ISS, the
 protocol peers or a formal property. Each of those checks was then shown to fail on a planted
 bug. The protocol peers and the model were written from the specs, separately from the firmware
