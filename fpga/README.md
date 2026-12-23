@@ -55,7 +55,11 @@ python host/pemu_jtag.py selftest
 
 It reads the ID register (this fails if the FPGA isn't programmed), loads a UART that loops
 back inside the chip, sends `pemu` and prints `self-test: b'pemu' OK`. This passes on the board (Quartus Prime Lite
-25.1, 60 MHz with +3.9 ns setup slack, 16% of the ALMs). From Python, the same
+25.1, 60 MHz with +3.9 ns setup slack, 16% of the ALMs).
+
+`python host/pemu_jtag.py wire` runs the same UART over real pins, TX on `uo[0]` (header pin 5,
+GPIO 4) and RX on `ui[0]` (header pin 14, GPIO 11): connect those two pins with one jumper.
+Count from the pin-1 end; pins 11/12 are 5 V/GND. It fails with the jumper removed. From Python, the same
 API as the Tiny Tapeout board's driver:
 
 ```python

@@ -174,7 +174,8 @@ the PC is the host over the board's programming cable: an Intel virtual JTAG nod
 SPI master wired to the chip's host port. Both drivers share one class, and both run unchanged
 against the RTL in the test suite, so neither was written blind. On the real DE10-Standard the
 build meets 60 MHz with 3.9 ns of slack in 16% of the device, and the UART self-test passes over
-the cable. The board found one thing the simulation had missed: the USB-Blaster stops TCK
+the cable, both inside the chip and over real pins (a jumper from `uo[0]` to `ui[0]`; it fails
+with the jumper removed). The board found one thing the simulation had missed: the USB-Blaster stops TCK
 between scans, so each transfer starts a scan late. The test's JTAG model now behaves the same
 way and fails without the driver fix.
 
