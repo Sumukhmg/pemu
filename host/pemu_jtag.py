@@ -24,10 +24,13 @@ class JtagPemu(Pemu):
         self.shift, self.en = shift, 0
 
     def xfer(self, rw, addr, data=0):
+        # The USB-Blaster stops TCK after each scan, so jtag_host sees a scan's Update-DR only at
+        # the start of the next scan: a transfer starts one scan late, and its reply is captured
+        # two scans later. Follow-up scans read ID, which has no side effects.
+        nop = 1 << 39 | REG_ID << 32
         self.shift(rw << 39 | addr << 32 | data)
-        if not rw:
-            return 0
-        return self.shift(1 << 39 | REG_ID << 32) & 0xFFFFFFFF  # reading ID has no side effect
+        self.shift(nop)                       # starts this transfer
+        return self.shift(nop) & 0xFFFFFFFF if rw else 0
 
 
 class Quartus:
