@@ -4,6 +4,7 @@ that has Quartus: it drives `quartus_stp`, which talks to the virtual JTAG node 
 build (fpga/jtag_host.v).
 
     python host/pemu_jtag.py selftest      # load the UART self-test image, send b"pemu" back
+    python host/pemu_jtag.py wire          # the same over real pins: jumper uo[0] to ui[0]
 or from Python:
     p = pemu_jtag.open_quartus()
     p.run_image(mkimage.image("eth4"))     # same API as host/pemu_board.py
@@ -12,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pemu_board import ID, REG_ID, Pemu  # noqa: E402
@@ -73,8 +75,9 @@ if __name__ == "__main__":
     import mkimage
     p = open_quartus()
     p.run_image(mkimage.image(sys.argv[1] if len(sys.argv) > 1 else "selftest"))
-    if len(sys.argv) < 2 or sys.argv[1] == "selftest":
+    if len(sys.argv) < 2 or sys.argv[1] in ("selftest", "wire"):
         for b in b"pemu":
             p.push(0, b)
-        got = bytes(p.pull(1) >> 24 for _ in range(4))
+        time.sleep(0.1)
+        got = bytes((p.pull(1) or 0) >> 24 for _ in range(4))  # 0 if nothing arrived
         print("self-test:", got, "OK" if got == b"pemu" else "FAIL")
