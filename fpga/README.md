@@ -17,8 +17,8 @@ roughly a quarter of the device. Quartus gives the real numbers and the 60 MHz t
 
 1. Install **Quartus Prime Lite** (free) with **Cyclone V** device support.
 2. Run **DE10-Standard System Builder** from the board's System CD (Terasic website). Project
-   name `pemu_de10`; tick **CLOCK**, **Button x 4**, **Switch x 10**, **LED x 10** and the
-   **GPIO header**; Generate. It writes the `.qpf`/`.qsf` with the correct pin assignments.
+   name `pemu_de10`; tick **CLOCK**, **Button x 4**, **Switch x 10**, **LED x 10**, and
+   set **GPIO Header** to **GPIO Default**; Generate. It writes the `.qpf`/`.qsf` with the correct pin assignments.
 3. Replace the generated `pemu_de10.v` with this folder's `pemu_de10.v`. If the port names
    System Builder generated differ (`CLOCK_50`, `KEY`, `SW`, `LEDR`, `GPIO`), rename them
    in `pemu_de10.v` to match, without editing the `.qsf`.
@@ -54,7 +54,8 @@ python host/pemu_jtag.py selftest
 ```
 
 It reads the ID register (this fails if the FPGA isn't programmed), loads a UART that loops
-back inside the chip, sends `pemu` and prints `self-test: b'pemu' OK`. From Python, the same
+back inside the chip, sends `pemu` and prints `self-test: b'pemu' OK`. This passes on the board (Quartus Prime Lite
+25.1, 60 MHz with +3.9 ns setup slack, 16% of the ALMs). From Python, the same
 API as the Tiny Tapeout board's driver:
 
 ```python

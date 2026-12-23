@@ -41,7 +41,7 @@ firmware can't share a misreading.
 | USB low speed, host | NRZI, bit stuffing, CRC5/CRC16 on a D+/D− bus model |
 | USB low speed, device | ACKs DATA, answers IN with DATA1 or NAK, ignores other addresses, endpoints and bad CRCs. **Turnaround measured in every reply: 3.5 bit times, inside USB's 2–6.5 window** |
 | Demo-board host driver | `host/pemu_board.py` (MicroPython, for the RP2350) runs unchanged against the RTL: its pin writes reach `ui_in` through cocotb's bridge. It loads a UART self-test image and reads the bytes back |
-| FPGA host path | `host/pemu_jtag.py`, the PC-side driver for the DE10-Standard build, runs unchanged: its JTAG scans drive `fpga/jtag_host.v` (the logic behind Intel's virtual JTAG node), whose SPI master loads the UART self-test into the chip RTL and reads it back (`make fpga`). The whole suite also passes with the FPGA's RAM in place of the SRAM macro |
+| FPGA host path | `host/pemu_jtag.py`, the PC-side driver for the DE10-Standard build, runs unchanged: its JTAG scans drive `fpga/jtag_host.v` (the logic behind Intel's virtual JTAG node), whose SPI master loads the UART self-test into the chip RTL and reads it back (`make fpga`). The whole suite also passes with the FPGA's RAM in place of the SRAM macro. On the board itself (DE10-Standard, 60 MHz, +3.9 ns setup slack) the self-test passes over the cable. The board exposed a gap in the model: the cable stops TCK between scans, so an Update-DR is seen only at the next scan. The model now stops TCK too, and fails without the driver fix |
 
 Chip-level tests (`test/test.py`) run the same firmware through the real host SPI port and the
 pads: four protocols on four SMs at once, Manchester line coding and a glitch filter in the
