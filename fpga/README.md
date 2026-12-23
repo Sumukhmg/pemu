@@ -28,8 +28,10 @@ roughly a quarter of the device. Quartus gives the real numbers and the 60 MHz t
 5. Add a clock constraint: a file `pemu_de10.sdc` with
    ```
    create_clock -period 20.000 [get_ports CLOCK_50]
+   create_clock -name altera_reserved_tck -period 40 [get_ports altera_reserved_tck]
    derive_pll_clocks
    derive_clock_uncertainty
+   set_clock_groups -asynchronous -group [get_clocks altera_reserved_tck]
    ```
 6. **Compile**. Check **Timing Analyzer > Slow 1100mV 85C Model**: setup slack on the PLL
    clock must be positive. Then **Programmer** > USB-Blaster > program the `.sof`.
