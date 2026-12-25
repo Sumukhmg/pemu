@@ -1,7 +1,7 @@
 # Tiny Tapeout project information
 project:
   title:        "pemu: programmable protocol emulator"      # Project title
-  author:       "Sumukhmg"      # Your name
+  author:       "Chandan B K, Sumukh M G, Anshul, Pramodh Krishna"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
   description:  "4 programmable state machines + LUT pin fabric: UART, SPI, I2C, JTAG, SWD, CAN, 10BASE-T, USB in firmware"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc

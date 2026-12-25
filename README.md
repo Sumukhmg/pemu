@@ -22,6 +22,8 @@ bitwise arbitration, receive with ACK), 10BASE-T Ethernet transmit, and low-spee
 | [docs/demo/](docs/demo/) | FPGA demo video and photos |
 | [test/](test/), [formal/](formal/) | cocotb tests and SymbiYosys proofs |
 
+Team: Chandan B K, Sumukh M G, Anshul and Pramodh Krishna.
+
 ## Demo on real hardware
 
 The same RTL runs on a Terasic DE10-Standard FPGA at 60 MHz (+3.9 ns setup slack, 16% of the
