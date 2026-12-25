@@ -3,7 +3,7 @@ project:
   title:        "pemu: programmable protocol emulator"      # Project title
   author:       "Sumukhmg"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Four programmable state machines that bit-bang UART, SPI, I2C and more, loaded over SPI"      # One line description of what your project does
+  description:  "4 programmable state machines + LUT pin fabric: UART, SPI, I2C, JTAG, SWD, CAN, 10BASE-T, USB in firmware"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     60000000       # Clock frequency in Hz (or 0 if not applicable)
 
