@@ -18,5 +18,18 @@ bitwise arbitration, receive with ACK), 10BASE-T Ethernet transmit, and low-spee
 | [tools/pemu.py](tools/pemu.py) | golden model, assembler, fabric compiler, host library |
 | [fw/](fw/) | example firmware (`.pasm`) |
 | [fpga/](fpga/) | the same RTL on a Terasic DE10-Standard (Cyclone V), with build steps |
-| [host/](host/) | MicroPython driver for the TT demo board, and the image builder it loads |
+| [host/](host/) | drivers for the TT demo board (MicroPython) and for the FPGA over its USB cable (PC), and the image builder they load |
+| [docs/demo/](docs/demo/) | FPGA demo video and photos |
 | [test/](test/), [formal/](formal/) | cocotb tests and SymbiYosys proofs |
+
+## Demo on real hardware
+
+The same RTL runs on a Terasic DE10-Standard FPGA at 60 MHz (+3.9 ns setup slack, 16% of the
+device). The PC loads firmware over the board's USB cable: a UART transmitter on one state
+machine and a receiver on another, joined by one jumper wire from `uo[0]` to `ui[0]`. With the
+jumper the bytes come back; without it the test fails.
+[Video (54 s)](docs/demo/pemu_fpga_demo.mp4) · steps in [fpga/README.md](fpga/README.md)
+
+![The DE10-Standard running pemu, with the jumper on the GPIO header](docs/demo/fpga_board.jpg)
+
+![FAIL without the jumper, OK with it](docs/demo/fpga_wire_result.jpg)

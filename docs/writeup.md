@@ -16,7 +16,7 @@ layout's gate-level netlist. No hardware change was needed for any of them.
 | Cells | 44,645 standard cells (3,608 flip-flops) + 4 SRAM macros; 54 % of the core |
 | Timing | 60 MHz at every corner (worst setup +0.09 ns at 1.08 V, 125 °C; hold +0.11 ns) |
 | Layout signoff | 0 DRC, 0 antenna, LVS clean, 3 mV worst IR drop; Tiny Tapeout precheck passes |
-| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 31 planted bugs, all caught ([verification.md](verification.md)) |
+| Verification | cycle-by-cycle comparison against a golden model (one SM and the whole chip), protocol peers written from the specs, 3 formal proofs, gate-level runs, and 32 planted bugs, all caught ([verification.md](verification.md)) |
 
 ## 1. The idea
 
@@ -175,7 +175,7 @@ SPI master wired to the chip's host port. Both drivers share one class, and both
 against the RTL in the test suite, so neither was written blind. On the real DE10-Standard the
 build meets 60 MHz with 3.9 ns of slack in 16% of the device, and the UART self-test passes over
 the cable, both inside the chip and over real pins (a jumper from `uo[0]` to `ui[0]`; it fails
-with the jumper removed). The board found one thing the simulation had missed: the USB-Blaster stops TCK
+with the jumper removed). A 54-second video of the board is in [demo/](demo/pemu_fpga_demo.mp4). The board found one thing the simulation had missed: the USB-Blaster stops TCK
 between scans, so each transfer starts a scan late. The test's JTAG model now behaves the same
 way and fails without the driver fix.
 
@@ -197,7 +197,7 @@ Summary here; the full account is in [verification.md](verification.md).
   - for all time: the fabric is inert until configured;
   - bounded, over two full transfers: the host SPI port gets every write and read right.
 - **Gate level.** Every chip-level test also runs on the post-layout netlist.
-- **The checks are tested too.** 31 planted bugs (in the RTL, the firmware and the timing) were
+- **The checks are tested too.** 32 planted bugs (in the RTL, the firmware and the timing) were
   each caught by the check named against them. One planted bug revealed a blind spot in a test,
   which we fixed.
 

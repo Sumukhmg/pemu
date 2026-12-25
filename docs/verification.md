@@ -110,6 +110,7 @@ Each of these planted bugs was caught by the check named:
 | Board driver never raises SCK | board test (ID check) |
 | FPGA bridge shifts JTAG data the wrong way | FPGA host test |
 | FPGA SPI master samples MISO on the wrong edge | FPGA host test |
+| PC driver without the follow-up scan (the bug the real board found) | FPGA host test, with TCK stopped between scans |
 | USB turnaround delay removed (`TURN=0`) | device test: gaps of about 0, outside the window |
 
 ## Reproduce
