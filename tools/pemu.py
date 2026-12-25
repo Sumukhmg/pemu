@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """pemu golden model: assembler + cycle-level ISS. Single source of truth for docs/isa.md.
 
 Usage:  python3 tools/pemu.py            # run self-check

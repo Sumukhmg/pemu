@@ -213,7 +213,9 @@ resizer for 1 ns of margin (fourth build) left 0.29 ns on 4 such paths, so pin w
 are now registered ahead of the pin rotator (+0.8% cells, one cycle of output latency). The fifth
 build meets 60 MHz at every corner with 0.93 ns to spare and passes the Tiny Tapeout precheck
 and gate-level tests; one net is 12% over the antenna limit. The pin fabric then adds 71K µm²
-to the yosys estimate (16 cells with a full 64:1 crossbar would have added 101K).
+to the yosys estimate (16 cells with a full 64:1 crossbar would have added 101K). The final
+build, with the fabric and USB support, meets 60 MHz at every corner with +0.09 ns of setup
+slack at the slow corner (+0.11 ns hold), and passes DRC, antenna, LVS and the precheck.
 
 ## Design decisions
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Draw docs/fig/*.svg from traces the tests save with TRACE_DIR set (real simulation data):
     cd test && TRACE_DIR=/tmp/tr make COCOTB_TEST_MODULES=test_can,test_eth,test_usb
     python3 tools/figures.py /tmp/tr
